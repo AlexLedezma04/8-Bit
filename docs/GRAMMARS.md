@@ -54,7 +54,8 @@ Only `.name` is needed.
 
 Styles: `comment`, `keyword`, `type`, `constant`, `builtin`, `string`,
 `number`, `function`, `operator`, `punctuation`, `text`. The theme's
-`syntax` colors give each one a color.
+`syntax` colors give each one a color; a language inside a string uses
+`embedded` and `embedded_text` instead, so it stands out.
 
 ## How it reads a line
 

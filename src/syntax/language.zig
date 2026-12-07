@@ -36,8 +36,7 @@ pub fn byName(languages: []const Rules, name: []const u8) ?*const Rules {
     return null;
 }
 
-/// Points each string's `language` at its rules, once all are loaded. A
-/// name that is not found leaves a plain string.
+/// Points each string's `language` at its rules; unknown names stay plain.
 pub fn link(arena: std.mem.Allocator, languages: []Rules) !void {
     for (languages) |*rules| {
         const inside = try arena.alloc(?*const Rules, rules.grammar.strings.len);

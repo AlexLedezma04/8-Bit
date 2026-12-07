@@ -150,8 +150,12 @@ test "the window colors SQL inside strings over lines, and code inside Svelte" {
     );
     editor.open(session.path("Users.php"));
     session.draw();
-    try testing.expectEqual(colors.keyword, colorOf(&session, "SELECT"));
-    try testing.expectEqual(colors.keyword, colorOf(&session, "WHERE"));
+    // The query gets its own colors, apart from the code's.
+    const theme = &session.workbench.theme;
+    try testing.expectEqual(theme.embedded.keyword, colorOf(&session, "SELECT"));
+    try testing.expectEqual(theme.embedded.keyword, colorOf(&session, "WHERE"));
+    try testing.expectEqual(theme.embedded_text, colorOf(&session, "users"));
+    try testing.expect(!std.meta.eql(theme.embedded.keyword, colors.keyword));
     // The query closes: code after it, and a string that is no query.
     try testing.expectEqual(colors.builtin, colorOf(&session, "$label"));
     try testing.expectEqual(colors.string, colorOf(&session, "\"Select one\""));
@@ -159,7 +163,7 @@ test "the window colors SQL inside strings over lines, and code inside Svelte" {
     try session.write("Query.java", "String q = \"\"\"\n    UPDATE accounts SET total = 0\n    \"\"\";\nint n = 2;\n");
     editor.open(session.path("Query.java"));
     session.draw();
-    try testing.expectEqual(colors.keyword, colorOf(&session, "UPDATE"));
+    try testing.expectEqual(theme.embedded.keyword, colorOf(&session, "UPDATE"));
     try testing.expectEqual(colors.type, colorOf(&session, "int"));
 
     try session.write("Counter.svelte",
@@ -177,6 +181,7 @@ test "the window colors SQL inside strings over lines, and code inside Svelte" {
     editor.open(session.path("Counter.svelte"));
     session.draw();
     try testing.expect(session.shows("Svelte"));
+    // Code in a script block keeps the code's colors.
     try testing.expectEqual(colors.keyword, colorOf(&session, "let"));
     try testing.expectEqual(colors.type, colorOf(&session, "number"));
     try testing.expectEqual(colors.keyword, colorOf(&session, "</script>"));
