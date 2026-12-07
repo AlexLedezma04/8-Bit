@@ -5,10 +5,10 @@
     .line_comments = .{"#"},
     .block_comment = .{ .start = "<#", .end = "#>" },
     .strings = .{
-        .{ .start = "@\"", .end = "\"@", .escape = false, .multiline = true },
-        .{ .start = "@'", .end = "'@", .escape = false, .multiline = true },
-        .{ .start = "\"", .escape = false },
-        .{ .start = "'", .escape = false },
+        .{ .start = "@\"", .end = "\"@", .escape = false, .multiline = true, .language = "SQL" },
+        .{ .start = "@'", .end = "'@", .escape = false, .multiline = true, .language = "SQL" },
+        .{ .start = "\"", .escape = false, .language = "SQL" },
+        .{ .start = "'", .escape = false, .language = "SQL" },
     },
     .keywords = .{
         "begin",  "break", "catch", "class",   "continue", "data",    "do",     "dynamicparam", "else",

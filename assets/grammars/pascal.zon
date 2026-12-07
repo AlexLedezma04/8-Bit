@@ -5,7 +5,7 @@
     .block_comment = .{ .start = "{", .end = "}" },
     .strings = .{
         .{ .start = "(*", .end = "*)", .escape = false, .multiline = true, .style = .comment },
-        .{ .start = "'", .escape = false },
+        .{ .start = "'", .escape = false, .language = "SQL" },
     },
     .keywords = .{
         "and",            "array",    "as",             "asm",      "begin",     "case",      "class",          "const",    "constructor",

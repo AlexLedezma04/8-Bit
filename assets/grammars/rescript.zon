@@ -3,7 +3,7 @@
     .extensions = .{ "res", "resi" },
     .line_comments = .{"//"},
     .block_comment = .{ .start = "/*", .end = "*/" },
-    .strings = .{ .{ .start = "`", .multiline = true }, .{ .start = "\"" } },
+    .strings = .{ .{ .start = "`", .multiline = true, .language = "SQL" }, .{ .start = "\"", .language = "SQL" } },
     .keywords = .{
         "and",  "as",      "assert", "async",   "await", "constraint", "else",   "exception", "external",
         "for",  "if",      "in",     "include", "lazy",  "let",        "module", "mutable",   "of",

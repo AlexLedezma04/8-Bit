@@ -4,7 +4,7 @@
     .shebangs = .{"julia"},
     .line_comments = .{"#"},
     .block_comment = .{ .start = "#=", .end = "=#" },
-    .strings = .{ .{ .start = "\"\"\"", .multiline = true }, .{ .start = "\"" } },
+    .strings = .{ .{ .start = "\"\"\"", .multiline = true, .language = "SQL" }, .{ .start = "\"", .language = "SQL" } },
     .keywords = .{
         "abstract", "baremodule", "begin",  "break",   "catch", "const",    "continue", "do",        "else",
         "elseif",   "end",        "export", "finally", "for",   "function", "global",   "if",        "import",

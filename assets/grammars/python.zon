@@ -4,10 +4,10 @@
     .shebangs = .{"python"},
     .line_comments = .{"#"},
     .strings = .{
-        .{ .start = "\"\"\"", .multiline = true },
-        .{ .start = "'''", .multiline = true },
-        .{ .start = "\"" },
-        .{ .start = "'" },
+        .{ .start = "\"\"\"", .multiline = true, .language = "SQL" },
+        .{ .start = "'''", .multiline = true, .language = "SQL" },
+        .{ .start = "\"", .language = "SQL" },
+        .{ .start = "'", .language = "SQL" },
     },
     .keywords = .{
         "and", "as",    "assert", "async",  "await",    "break", "case", "class",  "continue", "def",

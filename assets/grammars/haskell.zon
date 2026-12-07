@@ -4,7 +4,7 @@
     .shebangs = .{ "runhaskell", "stack" },
     .line_comments = .{"--"},
     .block_comment = .{ .start = "{-", .end = "-}" },
-    .strings = .{.{ .start = "\"" }},
+    .strings = .{.{ .start = "\"", .language = "SQL" }},
     .keywords = .{
         "case",    "class",  "data",    "default", "deriving", "do",        "else",   "family",   "forall",
         "foreign", "if",     "import",  "in",      "infix",    "infixl",    "infixr", "instance", "let",

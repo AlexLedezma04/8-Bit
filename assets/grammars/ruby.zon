@@ -5,7 +5,7 @@
     .shebangs = .{"ruby"},
     .line_comments = .{"#"},
     .block_comment = .{ .start = "=begin", .end = "=end" },
-    .strings = .{ .{ .start = "\"" }, .{ .start = "'" }, .{ .start = "`" } },
+    .strings = .{ .{ .start = "\"", .language = "SQL", .multiline = true }, .{ .start = "'", .language = "SQL", .multiline = true }, .{ .start = "`" } },
     .keywords = .{
         "BEGIN",       "END",         "alias",   "and",       "begin",  "break",   "case",             "class",   "def",    "defined?",
         "do",          "else",        "elsif",   "end",       "ensure", "for",     "if",               "in",      "module", "next",

@@ -4,7 +4,7 @@
     .file_names = .{ ".bashrc", ".bash_profile", ".zshrc", ".profile", ".bash_aliases" },
     .shebangs = .{ "sh", "bash", "zsh", "ksh", "dash" },
     .line_comments = .{"#"},
-    .strings = .{ .{ .start = "\"" }, .{ .start = "'", .escape = false }, .{ .start = "`" } },
+    .strings = .{ .{ .start = "\"", .language = "SQL", .multiline = true }, .{ .start = "'", .escape = false, .language = "SQL", .multiline = true }, .{ .start = "`" } },
     .keywords = .{
         "alias",    "break",  "case",   "continue", "declare", "do",     "done",     "elif", "else", "esac",
         "eval",     "exec",   "exit",   "export",   "fi",      "for",    "function", "if",   "in",   "local",

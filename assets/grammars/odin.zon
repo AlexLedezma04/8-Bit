@@ -3,7 +3,7 @@
     .extensions = .{"odin"},
     .line_comments = .{"//"},
     .block_comment = .{ .start = "/*", .end = "*/" },
-    .strings = .{ .{ .start = "\"" }, .{ .start = "'" }, .{ .start = "`", .escape = false } },
+    .strings = .{ .{ .start = "\"", .language = "SQL" }, .{ .start = "'" }, .{ .start = "`", .escape = false, .multiline = true, .language = "SQL" } },
     .keywords = .{
         "bit_set", "break",     "case",   "cast",        "context",   "continue", "defer", "distinct", "do",
         "dynamic", "else",      "enum",   "fallthrough", "for",       "foreign",  "if",    "import",   "in",

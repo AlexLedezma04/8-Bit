@@ -5,8 +5,8 @@
     .line_comments = .{"//"},
     .block_comment = .{ .start = "/*", .end = "*/" },
     .strings = .{
-        .{ .start = "`", .escape = false, .multiline = true },
-        .{ .start = "\"" },
+        .{ .start = "`", .escape = false, .multiline = true, .language = "SQL" },
+        .{ .start = "\"", .language = "SQL" },
         .{ .start = "'" },
     },
     .keywords = .{

@@ -3,7 +3,7 @@
     .extensions = .{ "ahk", "ahk2" },
     .line_comments = .{";"},
     .block_comment = .{ .start = "/*", .end = "*/" },
-    .strings = .{ .{ .start = "\"" }, .{ .start = "'" } },
+    .strings = .{ .{ .start = "\"", .language = "SQL" }, .{ .start = "'", .language = "SQL" } },
     .keywords = .{
         "if",    "else",   "loop",   "while",   "for",     "in",  "break", "continue", "return", "global",
         "local", "static", "class",  "extends", "new",     "try", "catch", "finally",  "throw",  "goto",

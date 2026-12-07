@@ -3,7 +3,7 @@
     .extensions = .{"swift"},
     .line_comments = .{"//"},
     .block_comment = .{ .start = "/*", .end = "*/" },
-    .strings = .{ .{ .start = "\"\"\"", .multiline = true }, .{ .start = "\"" } },
+    .strings = .{ .{ .start = "\"\"\"", .multiline = true, .language = "SQL" }, .{ .start = "\"", .language = "SQL" } },
     .keywords = .{
         "actor",       "any",         "as",      "associatedtype", "async",  "await",     "break",   "case",     "catch",
         "class",       "continue",    "default", "defer",          "deinit", "do",        "else",    "enum",     "extension",

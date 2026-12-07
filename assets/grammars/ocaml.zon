@@ -3,7 +3,7 @@
     .extensions = .{ "ml", "mli", "mll", "mly" },
     .shebangs = .{"ocaml"},
     .block_comment = .{ .start = "(*", .end = "*)" },
-    .strings = .{.{ .start = "\"" }},
+    .strings = .{.{ .start = "\"", .language = "SQL" }},
     .keywords = .{
         "and",     "as",          "assert",   "begin",   "class",   "constraint", "do",      "done",    "downto", "else",
         "end",     "exception",   "external", "for",     "fun",     "function",   "functor", "if",      "in",     "include",

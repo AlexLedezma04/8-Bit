@@ -3,7 +3,7 @@
     .extensions = .{"as"},
     .line_comments = .{"//"},
     .block_comment = .{ .start = "/*", .end = "*/" },
-    .strings = .{ .{ .start = "\"" }, .{ .start = "'" } },
+    .strings = .{ .{ .start = "\"", .language = "SQL" }, .{ .start = "'", .language = "SQL" } },
     .keywords = .{
         "as",         "break",    "case",    "catch",   "class",      "const",     "continue", "default",  "delete",    "do",
         "dynamic",    "each",     "else",    "extends", "final",      "finally",   "for",      "function", "get",       "if",

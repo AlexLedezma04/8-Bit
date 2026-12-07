@@ -6,9 +6,9 @@
     .block_comment = .{ .start = "/*", .end = "*/" },
     .strings = .{
         .{ .start = "/+", .end = "+/", .escape = false, .multiline = true, .style = .comment },
-        .{ .start = "`", .escape = false, .multiline = true },
-        .{ .start = "r\"", .end = "\"", .escape = false },
-        .{ .start = "\"" },
+        .{ .start = "`", .escape = false, .multiline = true, .language = "SQL" },
+        .{ .start = "r\"", .end = "\"", .escape = false, .language = "SQL" },
+        .{ .start = "\"", .language = "SQL" },
         .{ .start = "'" },
     },
     .keywords = .{

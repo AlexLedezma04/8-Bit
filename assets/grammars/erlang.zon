@@ -4,7 +4,7 @@
     .file_names = .{"rebar.config"},
     .shebangs = .{"escript"},
     .line_comments = .{"%"},
-    .strings = .{ .{ .start = "\"" }, .{ .start = "'" } },
+    .strings = .{ .{ .start = "\"", .language = "SQL" }, .{ .start = "'" } },
     .keywords = .{
         "after",  "and",     "andalso", "band", "begin", "bnot", "bor", "bsl",   "bsr", "bxor", "case",
         "catch",  "cond",    "div",     "end",  "fun",   "if",   "let", "maybe", "not", "of",   "or",

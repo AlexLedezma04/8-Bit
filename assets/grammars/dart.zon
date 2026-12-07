@@ -5,10 +5,10 @@
     .line_comments = .{"//"},
     .block_comment = .{ .start = "/*", .end = "*/" },
     .strings = .{
-        .{ .start = "'''", .multiline = true },
-        .{ .start = "\"\"\"", .multiline = true },
-        .{ .start = "\"" },
-        .{ .start = "'" },
+        .{ .start = "'''", .multiline = true, .language = "SQL" },
+        .{ .start = "\"\"\"", .multiline = true, .language = "SQL" },
+        .{ .start = "\"", .language = "SQL" },
+        .{ .start = "'", .language = "SQL" },
     },
     .keywords = .{
         "abstract",   "as",        "assert",    "async",     "await",    "base",    "break",   "case",  "catch",  "class",

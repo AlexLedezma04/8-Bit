@@ -5,10 +5,10 @@
     .shebangs = .{"elixir"},
     .line_comments = .{"#"},
     .strings = .{
-        .{ .start = "\"\"\"", .multiline = true },
-        .{ .start = "'''", .multiline = true },
-        .{ .start = "\"" },
-        .{ .start = "'" },
+        .{ .start = "\"\"\"", .multiline = true, .language = "SQL" },
+        .{ .start = "'''", .multiline = true, .language = "SQL" },
+        .{ .start = "\"", .language = "SQL" },
+        .{ .start = "'", .language = "SQL" },
     },
     .keywords = .{
         "after",    "alias",   "and",      "catch",     "cond",      "def",     "defdelegate", "defexception",

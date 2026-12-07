@@ -4,7 +4,7 @@
     .shebangs = .{"node"},
     .line_comments = .{"//"},
     .block_comment = .{ .start = "/*", .end = "*/" },
-    .strings = .{ .{ .start = "`", .multiline = true }, .{ .start = "\"" }, .{ .start = "'" } },
+    .strings = .{ .{ .start = "`", .multiline = true, .language = "SQL" }, .{ .start = "\"", .language = "SQL" }, .{ .start = "'", .language = "SQL" } },
     .keywords = .{
         "async",    "await",  "break",  "case",   "catch",  "class",      "const",   "continue", "debugger",
         "default",  "delete", "do",     "else",   "export", "extends",    "finally", "for",      "from",

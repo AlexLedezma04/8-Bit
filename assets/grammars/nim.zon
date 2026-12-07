@@ -4,7 +4,7 @@
     .shebangs = .{"nim"},
     .line_comments = .{"#"},
     .block_comment = .{ .start = "#[", .end = "]#" },
-    .strings = .{ .{ .start = "\"\"\"", .multiline = true }, .{ .start = "\"" }, .{ .start = "'" } },
+    .strings = .{ .{ .start = "\"\"\"", .multiline = true, .language = "SQL" }, .{ .start = "\"", .language = "SQL" }, .{ .start = "'" } },
     .keywords = .{
         "addr",  "and",      "as",        "asm",    "bind",    "block",    "break",    "case",  "cast",   "concept",
         "const", "continue", "converter", "defer",  "discard", "distinct", "div",      "do",    "elif",   "else",

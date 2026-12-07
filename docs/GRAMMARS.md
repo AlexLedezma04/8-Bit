@@ -39,7 +39,7 @@ Only `.name` is needed.
 | `hints` | For grammars that share an extension: text near the start of a file (first 1 KB) that picks this one, like `@interface` for Objective-C `.m` files. The grammar without hints is picked when no hint is found. | none |
 | `line_comments` | Each starts a comment to the end of the line. The first one is used by Ctrl+/. | none |
 | `block_comment` | `.{ .start, .end }`. Can span lines. Used by Ctrl+/ when there is no line comment. | none |
-| `strings` | Tried in order, so put `"""` before `"`. Each has `.start`, and maybe `.end` (else the same as start), `.escape = false` (no backslash escapes), `.multiline = true` (can span lines), `.style`. | none |
+| `strings` | Tried in order, so put `"""` before `"`. Each has `.start`, and maybe `.end` (else the same as start), `.escape = false` (no backslash escapes), `.multiline = true` (can span lines), `.style`, `.language` (the name of a grammar that colors the text inside, like `"SQL"`; the quotes keep `.style`). | none |
 | `keywords`, `types`, `constants`, `builtins` | Words, each group with its own color. | none |
 | `ignore_case` | Words match in any case (SQL, Batch). | `false` |
 | `numbers` | A digit starts a number: `42`, `0xff`, `1.5e3`, `10px`. | `true` |
@@ -49,6 +49,7 @@ Only `.name` is needed.
 | `punctuation` | Characters with the punctuation color. | `"()[]{},;"` |
 | `word_chars` | Characters that can be part of a word besides letters, digits and `_`, like `-` in CSS. | none |
 | `prefixes` | `.{ .text, .style }`: a word that starts with this text, like `@import` or `$HOME`. | none |
+| `opening_words` | When this grammar is the `.language` of another one's string, the string must start with one of these words, as written, to get this grammar's colors, like `SELECT` for SQL. Other strings stay plain. | none: always |
 | `line_starts` | `.{ .text, .style }`: a line that starts with this text gets that style, like `+` in a diff. | none |
 
 Styles: `comment`, `keyword`, `type`, `constant`, `builtin`, `string`,
@@ -60,7 +61,10 @@ Styles: `comment`, `keyword`, `type`, `constant`, `builtin`, `string`,
 At each position the first rule that fits wins: block comment, line comment,
 string, prefix, number, word (a keyword group, else a function or key), then
 an operator or punctuation character. Only block comments and multiline
-strings carry over to the next line. A line is read up to 10,000 bytes.
+strings carry over to the next line. A string with a `.language` is read
+with that grammar between its quotes (strings inside it hold no language);
+when it opens with only space, like `DB::select("` with the query on the
+next lines, the first words after it decide. A line is read up to 10,000 bytes.
 
 ## Adding a language
 
