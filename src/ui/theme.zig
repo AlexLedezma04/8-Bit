@@ -61,6 +61,9 @@ pub const Theme = struct {
     diff_removed: Color,
 
     syntax: Syntax,
+    /// A language inside a string, like SQL in PHP.
+    embedded_text: Color,
+    embedded: Syntax,
     terminal: Ansi,
 
     /// The color of a file with this git status.
@@ -155,6 +158,8 @@ test "built-in themes set every color" {
     const light = config.builtin(Theme, testing.allocator, arena.allocator(), "themes/light");
     try testing.expectEqual(Color.rgb(0x1e1f22), dark.background);
     try testing.expectEqual(Color.rgb(0xffffff), light.background);
+    try testing.expectEqual(Color.rgb(0x9cdcfe), dark.embedded_text);
+    try testing.expectEqual(Color.rgb(0x1f6fb0), light.embedded_text);
     try testing.expectEqual(dark.terminal.red, dark.terminal.get(1));
     try testing.expectEqual(dark.terminal.bright_white, dark.terminal.get(15));
 }

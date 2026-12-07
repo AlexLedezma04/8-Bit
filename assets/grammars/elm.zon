@@ -3,7 +3,7 @@
     .extensions = .{"elm"},
     .line_comments = .{"--"},
     .block_comment = .{ .start = "{-", .end = "-}" },
-    .strings = .{ .{ .start = "\"\"\"", .multiline = true }, .{ .start = "\"" }, .{ .start = "'" } },
+    .strings = .{ .{ .start = "\"\"\"", .multiline = true, .language = "SQL" }, .{ .start = "\"", .language = "SQL" }, .{ .start = "'" } },
     .keywords = .{
         "alias", "as",   "case", "else",  "exposing", "if", "import", "in", "let", "module", "of",
         "port",  "then", "type", "where",

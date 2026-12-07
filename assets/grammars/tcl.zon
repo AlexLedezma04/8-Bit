@@ -3,7 +3,7 @@
     .extensions = .{ "tcl", "tk", "itcl", "tm" },
     .shebangs = .{ "tclsh", "wish" },
     .line_comments = .{"#"},
-    .strings = .{.{ .start = "\"" }},
+    .strings = .{.{ .start = "\"", .language = "SQL" }},
     .keywords = .{
         "after",  "append",  "array",  "break",  "catch",   "continue", "default", "else",      "elseif",
         "eval",   "exec",    "expr",   "for",    "foreach", "format",   "global",  "if",        "incr",

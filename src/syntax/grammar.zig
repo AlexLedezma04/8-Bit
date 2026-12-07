@@ -45,6 +45,8 @@ pub const Grammar = struct {
     prefixes: []const Mark = &.{},
     /// A line that starts with this text, like `+` in a diff.
     line_starts: []const Mark = &.{},
+    /// Words a string must open with to hold this language, like `SELECT`. Empty: any.
+    opening_words: []const []const u8 = &.{},
 };
 
 pub const Pair = struct { start: []const u8, end: []const u8 };
@@ -58,6 +60,8 @@ pub const Quote = struct {
     /// Can go on over line breaks.
     multiline: bool = false,
     style: Style = .string,
+    /// The grammar of the text inside, like `SQL`.
+    language: []const u8 = "",
 
     pub fn closer(self: Quote) []const u8 {
         return if (self.end.len > 0) self.end else self.start;
@@ -73,6 +77,8 @@ pub const Rules = struct {
     grammar: Grammar,
     /// Every keyword group, sorted. Lower case with `ignore_case`.
     words: []const Word,
+    /// Each string's `language`, set by `language.link`.
+    inside: []const ?*const Rules = &.{},
 
     pub fn init(arena: std.mem.Allocator, grammar: Grammar) !Rules {
         const groups = [_]struct { []const []const u8, Style }{

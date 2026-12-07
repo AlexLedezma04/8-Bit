@@ -2,7 +2,7 @@
     .name = "BASIC",
     .extensions = .{ "bas", "vb", "vbs", "vba", "frm", "bi" },
     .line_comments = .{ "'", "REM ", "rem ", "Rem " },
-    .strings = .{.{ .start = "\"", .escape = false }},
+    .strings = .{.{ .start = "\"", .escape = false, .language = "SQL" }},
     .keywords = .{
         "and",    "as",       "byref",     "byval", "call",   "case",     "class",   "const",    "dim",       "do",        "each",
         "else",   "elseif",   "end",       "exit",  "for",    "function", "get",     "gosub",    "goto",      "if",        "imports",

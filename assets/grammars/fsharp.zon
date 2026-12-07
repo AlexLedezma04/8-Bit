@@ -4,9 +4,9 @@
     .line_comments = .{"//"},
     .block_comment = .{ .start = "(*", .end = "*)" },
     .strings = .{
-        .{ .start = "\"\"\"", .escape = false, .multiline = true },
-        .{ .start = "@\"", .end = "\"", .escape = false },
-        .{ .start = "\"" },
+        .{ .start = "\"\"\"", .escape = false, .multiline = true, .language = "SQL" },
+        .{ .start = "@\"", .end = "\"", .escape = false, .multiline = true, .language = "SQL" },
+        .{ .start = "\"", .language = "SQL" },
     },
     .keywords = .{
         "abstract", "and",    "as",       "assert", "base",     "begin",   "class",   "default",   "delegate",

@@ -30,5 +30,9 @@
         "nullif", "round", "substring", "sum",      "upper",
     },
     .ignore_case = true,
+    .opening_words = .{
+        "SELECT", "INSERT", "UPDATE", "DELETE", "WITH",   "CREATE", "ALTER",  "DROP",   "TRUNCATE",
+        "MERGE",  "GRANT",  "REVOKE", "select", "insert", "update", "delete", "create", "alter",
+    },
     .operators = "+-*/%=<>!|",
 }

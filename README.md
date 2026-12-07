@@ -11,7 +11,7 @@
   replace (match case, whole word), go to line, go to matching bracket,
   comment toggling, word wrap, zoom.
 - **Panes and tabs**: split right or down, move between panes, many files open.
-- **Syntax highlighting**: 96 languages (full list below), each one a small
+- **Syntax highlighting**: 97 languages (full list below), each one a small
   data file. Add your own without touching the code.
 - **Git built in**: status, commit and amend, change markers in the gutter,
   next and previous change, peek and revert a change, blame, file history.
@@ -24,7 +24,10 @@
 
 ## Supported languages
 
-96 languages. A file is matched by its extension or name, and by its first line (`#!`) for scripts.
+97 languages. A file is matched by its extension or name, and by its first line (`#!`) for scripts.
+SQL in the strings of other languages (PHP, Java, C#, Python, JavaScript and more) gets its own
+colors when the string starts with a query word like `SELECT`; HTML and Svelte color their
+`<script>` and `<style>` blocks as code.
 To add another, see [docs/GRAMMARS.md](docs/GRAMMARS.md).
 
 | Language | Extensions and file names |
@@ -111,6 +114,7 @@ To add another, see [docs/GRAMMARS.md](docs/GRAMMARS.md).
 | Solidity | `.sol` |
 | SPARQL | `.sparql`, `.rq` |
 | SQL | `.sql` |
+| Svelte | `.svelte` |
 | Swift | `.swift` |
 | Tcl | `.tcl`, `.tk`, `.itcl`, `.tm` |
 | TOML | `.toml`, `Cargo.lock` |

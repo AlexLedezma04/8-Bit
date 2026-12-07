@@ -4,7 +4,7 @@
     .shebangs = .{"php"},
     .line_comments = .{ "//", "#" },
     .block_comment = .{ .start = "/*", .end = "*/" },
-    .strings = .{ .{ .start = "\"" }, .{ .start = "'" } },
+    .strings = .{ .{ .start = "\"", .language = "SQL", .multiline = true }, .{ .start = "'", .language = "SQL", .multiline = true } },
     .keywords = .{
         "abstract",   "and",          "as",         "break",     "callable",  "case",     "catch",    "class",   "clone",
         "const",      "continue",     "declare",    "default",   "do",        "echo",     "else",     "elseif",  "empty",

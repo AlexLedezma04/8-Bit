@@ -184,8 +184,9 @@ third_party/      vendored C dependencies (SDL3, stb_truetype)
 
 - `grammar.zig` is the shape of a grammar file (see `docs/GRAMMARS.md`) and
   the rule set made from it, with a sorted word list for keyword lookup.
-- `syntax.zig` turns a line into styled spans. Each line has a one-byte
-  start state (normal, inside a block comment, inside a multiline string).
+- `syntax.zig` turns a line into styled spans. Each line has a two-byte
+  start state: normal, in a block comment or multiline string, plus the
+  state of a language inside that string (SQL in PHP, `<script>`), one deep.
   A `Highlighter` per file finds states only down to the lines asked for;
   `Document.apply` notes the first changed line and the states from there
   are found again when needed. It also finds matching brackets, skipping

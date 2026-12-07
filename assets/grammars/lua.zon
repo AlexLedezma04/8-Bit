@@ -5,9 +5,9 @@
     .line_comments = .{"--"},
     .block_comment = .{ .start = "--[[", .end = "]]" },
     .strings = .{
-        .{ .start = "[[", .end = "]]", .escape = false, .multiline = true },
-        .{ .start = "\"" },
-        .{ .start = "'" },
+        .{ .start = "[[", .end = "]]", .escape = false, .multiline = true, .language = "SQL" },
+        .{ .start = "\"", .language = "SQL" },
+        .{ .start = "'", .language = "SQL" },
     },
     .keywords = .{
         "and",   "break", "do", "else",   "elseif", "end",  "for",   "function", "goto", "if", "in",

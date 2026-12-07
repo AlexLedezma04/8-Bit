@@ -4,7 +4,7 @@
     .file_names = .{".Rprofile"},
     .shebangs = .{"Rscript"},
     .line_comments = .{"#"},
-    .strings = .{ .{ .start = "\"" }, .{ .start = "'" }, .{ .start = "`", .escape = false } },
+    .strings = .{ .{ .start = "\"", .language = "SQL", .multiline = true }, .{ .start = "'", .language = "SQL", .multiline = true }, .{ .start = "`", .escape = false } },
     .keywords = .{
         "break", "else", "for", "function", "if", "in", "next", "repeat", "return", "while",
     },

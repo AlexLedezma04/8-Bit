@@ -28,6 +28,16 @@ const Color = @import("../theme.zig").Color;
 const Event = @import("../../platform/event.zig").Event;
 const syntax = @import("../../syntax/syntax.zig");
 const Style = @import("../../syntax/grammar.zig").Style;
+
+/// The look of a run of text.
+const Ink = struct {
+    style: Style = .text,
+    embedded: bool = false,
+
+    fn of(span: syntax.Span) Ink {
+        return .{ .style = span.style, .embedded = span.embedded };
+    }
+};
 const diff = @import("../../git/diff.zig");
 
 pub const EditorView = struct {
@@ -402,7 +412,7 @@ const Painter = struct {
         // The cell of the first character in `text`, and the cell after the last.
         var run_x: usize = 0;
         var next_x: usize = 0;
-        var style: Style = .text;
+        var ink: Ink = .{};
         var span: usize = 0;
         var wrap = visible.first_wrap;
         var cells = doc.cells(visible.line);
@@ -415,22 +425,22 @@ const Painter = struct {
             const x = cell.column - first;
             if (x >= view.cols) break;
             if (cell_wrap != wrap) {
-                self.drawRun(visible, wrap, run_x, text[0..len], style);
+                self.drawRun(visible, wrap, run_x, text[0..len], ink);
                 wrap = cell_wrap;
                 len = 0;
             }
             if (cell.char.cp == '\t' or cell.char.cp == ' ') continue;
             const offset = cell.pos - line_start;
             while (span < self.spans.len and self.spans[span].end <= offset) span += 1;
-            const cell_style = if (span < self.spans.len and self.spans[span].start <= offset) self.spans[span].style else .text;
-            if (len > 0 and cell_style != style) {
-                self.drawRun(visible, wrap, run_x, text[0..len], style);
+            const cell_ink: Ink = if (span < self.spans.len and self.spans[span].start <= offset) .of(self.spans[span]) else .{};
+            if (len > 0 and !std.meta.eql(cell_ink, ink)) {
+                self.drawRun(visible, wrap, run_x, text[0..len], ink);
                 len = 0;
             }
             if (len == 0) {
                 run_x = x;
                 next_x = x;
-                style = cell_style;
+                ink = cell_ink;
             }
             const pad = x - next_x;
             if (len + pad + cell.char.len > text.len) break;
@@ -438,16 +448,17 @@ const Painter = struct {
             len += pad + doc.buffer.copy(cell.pos, text[len + pad ..][0..cell.char.len]).len;
             next_x = x + 1;
         }
-        self.drawRun(visible, wrap, run_x, text[0..len], style);
+        self.drawRun(visible, wrap, run_x, text[0..len], ink);
     }
 
-    fn drawRun(self: Painter, visible: VisibleLine, wrap: usize, x: usize, text: []const u8, style: Style) void {
+    fn drawRun(self: Painter, visible: VisibleLine, wrap: usize, x: usize, text: []const u8, ink: Ink) void {
         if (text.len == 0) return;
         const rect = self.layout.cellRect(x, visible.y + wrap - visible.first_wrap, 0);
         const theme = self.look.theme;
-        self.canvas.drawText(rect.x, rect.y, text, switch (style) {
-            .text => theme.text,
-            inline else => |tag| @field(theme.syntax, @tagName(tag)),
+        const colors = if (ink.embedded) &theme.embedded else &theme.syntax;
+        self.canvas.drawText(rect.x, rect.y, text, switch (ink.style) {
+            .text => if (ink.embedded) theme.embedded_text else theme.text,
+            inline else => |tag| @field(colors, @tagName(tag)),
         });
     }
 

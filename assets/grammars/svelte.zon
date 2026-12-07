@@ -1,0 +1,26 @@
+.{
+    .name = "Svelte",
+    .extensions = .{"svelte"},
+    .block_comment = .{ .start = "<!--", .end = "-->" },
+    .strings = .{
+        .{ .start = "<script", .end = "</script>", .escape = false, .multiline = true, .style = .keyword, .language = "TypeScript" },
+        .{ .start = "<style", .end = "</style>", .escape = false, .multiline = true, .style = .keyword, .language = "CSS" },
+        .{ .start = "\"", .escape = false },
+        .{ .start = "'", .escape = false },
+    },
+    .numbers = false,
+    .functions = false,
+    .key_before = "=",
+    .punctuation = "<>/{}",
+    .word_chars = "-:",
+    .prefixes = .{
+        .{ .text = "{#", .style = .keyword },
+        .{ .text = "{:", .style = .keyword },
+        .{ .text = "{/", .style = .keyword },
+        .{ .text = "{@", .style = .keyword },
+        .{ .text = "</", .style = .keyword },
+        .{ .text = "<!", .style = .keyword },
+        .{ .text = "<", .style = .keyword },
+        .{ .text = "&", .style = .constant },
+    },
+}

@@ -13,7 +13,7 @@ test "every grammar loads and highlights its sample" {
     defer editor.deinit();
     try testing.expectEqual(@as(?[]const u8, null), editor.lastMessage());
     const languages = editor.languages;
-    try testing.expectEqual(@as(usize, 96), languages.len);
+    try testing.expectEqual(@as(usize, 97), languages.len);
 
     const covered = try testing.allocator.alloc(bool, languages.len);
     defer testing.allocator.free(covered);
@@ -130,4 +130,62 @@ test "the window draws colors, the language, brackets; comments and languages by
     session.typeKeys("nope");
     _ = session.press("enter");
     try testing.expectEqualStrings("No language named nope", session.editor.lastMessage().?);
+}
+
+test "the window colors SQL inside strings over lines, and code inside Svelte" {
+    var session: Session = undefined;
+    try session.init();
+    defer session.deinit();
+    const editor = &session.editor;
+    const colors = session.workbench.theme.syntax;
+
+    try session.write("Users.php",
+        \\<?php
+        \\$rows = DB::select("
+        \\    SELECT name FROM users
+        \\    WHERE active = 1
+        \\");
+        \\$label = "Select one";
+        \\
+    );
+    editor.open(session.path("Users.php"));
+    session.draw();
+    // The query gets its own colors, apart from the code's.
+    const theme = &session.workbench.theme;
+    try testing.expectEqual(theme.embedded.keyword, colorOf(&session, "SELECT"));
+    try testing.expectEqual(theme.embedded.keyword, colorOf(&session, "WHERE"));
+    try testing.expectEqual(theme.embedded_text, colorOf(&session, "users"));
+    try testing.expect(!std.meta.eql(theme.embedded.keyword, colors.keyword));
+    // The query closes: code after it, and a string that is no query.
+    try testing.expectEqual(colors.builtin, colorOf(&session, "$label"));
+    try testing.expectEqual(colors.string, colorOf(&session, "\"Select one\""));
+
+    try session.write("Query.java", "String q = \"\"\"\n    UPDATE accounts SET total = 0\n    \"\"\";\nint n = 2;\n");
+    editor.open(session.path("Query.java"));
+    session.draw();
+    try testing.expectEqual(theme.embedded.keyword, colorOf(&session, "UPDATE"));
+    try testing.expectEqual(colors.type, colorOf(&session, "int"));
+
+    try session.write("Counter.svelte",
+        \\<script lang="ts">
+        \\  let count: number = 0;
+        \\</script>
+        \\{#if count}
+        \\  <button on:click={inc}>Clicked</button>
+        \\{/if}
+        \\<style>
+        \\  button { padding: 4px; }
+        \\</style>
+        \\
+    );
+    editor.open(session.path("Counter.svelte"));
+    session.draw();
+    try testing.expect(session.shows("Svelte"));
+    // Code in a script block keeps the code's colors.
+    try testing.expectEqual(colors.keyword, colorOf(&session, "let"));
+    try testing.expectEqual(colors.type, colorOf(&session, "number"));
+    try testing.expectEqual(colors.keyword, colorOf(&session, "</script>"));
+    try testing.expectEqual(colors.keyword, colorOf(&session, "{#if"));
+    try testing.expectEqual(colors.type, colorOf(&session, "padding"));
+    try testing.expectEqual(colors.number, colorOf(&session, "4px"));
 }

@@ -4,7 +4,7 @@
     .shebangs = .{"perl"},
     .line_comments = .{"#"},
     .block_comment = .{ .start = "=pod", .end = "=cut" },
-    .strings = .{ .{ .start = "\"" }, .{ .start = "'" }, .{ .start = "`" } },
+    .strings = .{ .{ .start = "\"", .language = "SQL", .multiline = true }, .{ .start = "'", .language = "SQL", .multiline = true }, .{ .start = "`" } },
     .keywords = .{
         "do",    "else", "elsif",   "for",  "foreach", "goto",   "if",  "last",   "local", "my",  "next",
         "no",    "our",  "package", "redo", "require", "return", "sub", "unless", "until", "use", "while",

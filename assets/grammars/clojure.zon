@@ -3,7 +3,7 @@
     .extensions = .{ "clj", "cljs", "cljc", "edn", "bb" },
     .shebangs = .{ "bb", "clojure" },
     .line_comments = .{";"},
-    .strings = .{.{ .start = "\"", .multiline = true }},
+    .strings = .{.{ .start = "\"", .multiline = true, .language = "SQL" }},
     .keywords = .{
         "def",      "defn",    "defn-", "defmacro", "defmulti", "defmethod", "defprotocol", "defrecord",
         "deftype",  "defonce", "fn",    "let",      "letfn",    "if",        "if-not",      "when",

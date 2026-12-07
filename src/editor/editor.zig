@@ -1026,6 +1026,7 @@ pub const Editor = struct {
             rules.append(arena, Rules.init(arena, grammar) catch continue) catch continue;
             names.append(arena, grammar.name) catch {};
         }
+        language.link(arena, rules.items) catch {};
         self.languages = rules.items;
         self.language_names = names.items;
     }

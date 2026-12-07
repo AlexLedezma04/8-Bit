@@ -3,7 +3,7 @@
     .extensions = .{ "hx", "hxml" },
     .line_comments = .{"//"},
     .block_comment = .{ .start = "/*", .end = "*/" },
-    .strings = .{ .{ .start = "\"" }, .{ .start = "'" } },
+    .strings = .{ .{ .start = "\"", .language = "SQL" }, .{ .start = "'", .language = "SQL" } },
     .keywords = .{
         "abstract",   "break",   "case",    "cast",    "catch",     "class",  "continue", "default",  "do",
         "dynamic",    "else",    "enum",    "extends", "extern",    "final",  "for",      "function", "if",
