@@ -36,6 +36,16 @@ pub fn byName(languages: []const Rules, name: []const u8) ?*const Rules {
     return null;
 }
 
+/// Points each string's `language` at its rules, once all are loaded. A
+/// name that is not found leaves a plain string.
+pub fn link(arena: std.mem.Allocator, languages: []Rules) !void {
+    for (languages) |*rules| {
+        const inside = try arena.alloc(?*const Rules, rules.grammar.strings.len);
+        for (inside, rules.grammar.strings) |*found, q| found.* = if (q.language.len > 0) byName(languages, q.language) else null;
+        rules.inside = inside;
+    }
+}
+
 fn anyEql(list: []const []const u8, text: []const u8) bool {
     for (list) |item| if (std.ascii.eqlIgnoreCase(item, text)) return true;
     return false;
@@ -75,4 +85,18 @@ test "file name, then extension, then shebang" {
     try testing.expectEqual(@as(?*const Rules, null), detect(&languages, "notes.txt", "hello"));
     try testing.expectEqual(@as(?*const Rules, null), detect(&languages, ".py", ""));
     try testing.expectEqualStrings("Shell", byName(&languages, "shell").?.grammar.name);
+}
+
+test "link points a string's language at its rules" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var languages = [_]Rules{
+        try Rules.init(a, .{ .name = "Host", .strings = &.{ .{ .start = "'" }, .{ .start = "\"", .language = "sql" }, .{ .start = "`", .language = "Nope" } } }),
+        try Rules.init(a, .{ .name = "SQL" }),
+    };
+    try link(a, &languages);
+    try testing.expectEqual(@as(?*const Rules, null), languages[0].inside[0]);
+    try testing.expectEqual(@as(?*const Rules, &languages[1]), languages[0].inside[1]);
+    try testing.expectEqual(@as(?*const Rules, null), languages[0].inside[2]);
 }

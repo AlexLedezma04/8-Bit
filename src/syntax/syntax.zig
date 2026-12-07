@@ -8,11 +8,16 @@ const Rules = grammar.Rules;
 const Style = grammar.Style;
 const Document = @import("../core/edit.zig").Document;
 
-/// What a line starts inside of: 0 nothing, 1 a block comment, 2 + i the
-/// multiline string `strings[i]`.
-pub const State = u8;
+/// What a line starts inside of. The low byte: 0 nothing, 1 a block
+/// comment, 2 + i the multiline string `strings[i]`. The high byte, for a
+/// string with a `language`: 0 plain text, 1 not known yet (only space so
+/// far), 2 + s that language in state s.
+pub const State = u16;
 const normal: State = 0;
 const in_comment: State = 1;
+const plain: u8 = 0;
+const undecided: u8 = 1;
+const embedded: u8 = 2;
 
 /// Bytes of a line that are read; the rest of a longer line stays plain.
 pub const max_line = 10_000;
@@ -37,15 +42,18 @@ const Line = struct {
     text: []const u8,
     out: *std.ArrayList(Span),
     pos: usize = 0,
+    /// Inside another language's string, where strings hold no language.
+    nested: bool = false,
 
-    fn run(self: *Line, start: State) !State {
+    fn run(self: *Line, start: State) std.mem.Allocator.Error!State {
         const g = &self.rules.grammar;
         const text = self.text;
-        if (start == in_comment) {
+        const outer: u8 = @truncate(start);
+        if (outer == in_comment) {
             if (!try self.blockComment(0)) return in_comment;
-        } else if (start != normal) {
-            if (!try self.quote(start - 2, 0)) return start;
-        } else for (g.line_starts) |mark| if (std.mem.startsWith(u8, text, mark.text)) {
+        } else if (outer != normal) {
+            if (try self.quote(outer - 2, 0, @intCast(start >> 8))) |next| return next;
+        } else if (self.pos == 0) for (g.line_starts) |mark| if (std.mem.startsWith(u8, text, mark.text)) {
             try self.add(0, text.len, mark.style);
             return normal;
         };
@@ -60,7 +68,7 @@ const Line = struct {
                 try self.add(self.pos, text.len, .comment);
                 break;
             } else if (quoteAt(g.strings, rest)) |i| {
-                if (!try self.quote(i, g.strings[i].start.len)) return if (g.strings[i].multiline) @intCast(i + 2) else normal;
+                if (try self.quote(i, g.strings[i].start.len, undecided)) |next| return next;
             } else if (markAt(g.prefixes, rest)) |mark| {
                 try self.add(self.pos, self.wordEnd(self.pos + mark.text.len), mark.style);
             } else if (g.numbers and std.ascii.isDigit(byte) and (self.pos == 0 or !self.rules.isWordChar(text[self.pos - 1]))) {
@@ -104,23 +112,36 @@ const Line = struct {
     }
 
     /// The string `strings[index]` from here, after `skip` bytes of its
-    /// start. False when it is not closed on this line.
-    fn quote(self: *Line, index: usize, skip: usize) !bool {
+    /// start; `inside` is the high byte of `State`. Null when it closes on
+    /// this line, else the state the next line starts in.
+    fn quote(self: *Line, index: usize, skip: usize, inside: u8) !?State {
         const q = self.rules.grammar.strings[index];
         const close = q.closer();
-        var at = self.pos + skip;
-        while (at < self.text.len) {
-            if (q.escape and self.text[at] == '\\') {
-                at += 2;
-            } else if (std.mem.startsWith(u8, self.text[at..], close)) {
-                try self.add(self.pos, at + close.len, q.style);
-                return true;
+        const body = self.pos + skip;
+        var end = body;
+        const closed = while (end < self.text.len) {
+            if (q.escape and self.text[end] == '\\') {
+                end += 2;
+            } else if (std.mem.startsWith(u8, self.text[end..], close)) {
+                break true;
             } else {
-                at += 1;
+                end += 1;
             }
+        } else false;
+        end = @min(end, self.text.len);
+
+        const language = if (self.nested or index >= self.rules.inside.len) null else self.rules.inside[index];
+        var next = if (language == null) plain else inside;
+        if (next == undecided) next = opening(language.?, self.text[body..end], closed);
+        if (next >= embedded) {
+            try self.add(self.pos, body, q.style);
+            var line: Line = .{ .allocator = self.allocator, .rules = language.?, .text = self.text[0..end], .out = self.out, .pos = body, .nested = true };
+            next = embedded + @as(u8, @intCast(try line.run(next - embedded)));
+            self.pos = end;
         }
-        try self.add(self.pos, self.text.len, q.style);
-        return false;
+        try self.add(self.pos, if (closed) end + close.len else end, q.style);
+        if (closed) return null;
+        return if (q.multiline) @as(State, next) << 8 | @as(State, @intCast(index + 2)) else normal;
     }
 
     /// A word that is no keyword: a function call, a key, or plain.
@@ -152,6 +173,21 @@ const Line = struct {
         return end;
     }
 };
+
+/// Whether the text of a string so far opens as the language of `rules`.
+/// Only space leaves it undecided while the string goes on.
+fn opening(rules: *const Rules, text: []const u8, closed: bool) u8 {
+    const rest = std.mem.trimStart(u8, text, " \t");
+    if (rest.len == 0) return if (closed) plain else undecided;
+    const words = rules.grammar.opening_words;
+    if (words.len == 0) return embedded;
+    for (words) |word| {
+        if (!std.mem.startsWith(u8, rest, word)) continue;
+        if (rest.len == word.len) return if (closed) plain else embedded;
+        if (rest[word.len] == ' ' or rest[word.len] == '\t') return embedded;
+    }
+    return plain;
+}
 
 fn startsWithAny(text: []const u8, prefixes: []const []const u8) bool {
     for (prefixes) |prefix| if (prefix.len > 0 and std.mem.startsWith(u8, text, prefix)) return true;
@@ -358,6 +394,55 @@ test "line starts style the whole line" {
     const rules = try testRules(arena.allocator());
     try expectSpans(&rules, "#!/bin/fn", 0, "#!/bin/fn:comment", 0);
     try expectSpans(&rules, " #!/bin/fn", 0, "fn:keyword", 0);
+}
+
+test "a string can hold another language, picked by its first word, over lines" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var languages = [_]Rules{
+        try Rules.init(a, .{
+            .name = "Host",
+            .strings = &.{
+                .{ .start = "\"", .multiline = true, .language = "SQL" },
+                .{ .start = "<s", .end = "</s>", .escape = false, .multiline = true, .style = .keyword, .language = "Script" },
+            },
+            .keywords = &.{"fn"},
+        }),
+        try Rules.init(a, .{
+            .name = "SQL",
+            .line_comments = &.{"--"},
+            .block_comment = .{ .start = "/*", .end = "*/" },
+            .strings = &.{.{ .start = "'", .language = "SQL" }},
+            .keywords = &.{ "SELECT", "FROM" },
+            .operators = "*",
+            .opening_words = &.{"SELECT"},
+        }),
+        try Rules.init(a, .{ .name = "Script", .keywords = &.{"let"} }),
+    };
+    try @import("language.zig").link(a, &languages);
+    const host = &languages[0];
+
+    try expectSpans(host, "fn \"SELECT * FROM t\" fn", 0, "fn:keyword \":string SELECT:keyword *:operator FROM:keyword \":string fn:keyword", 0);
+    try expectSpans(host, "\"SELECT -- c\" fn", 0, "\":string SELECT:keyword -- c:comment \":string fn:keyword", 0);
+    // Not an opening word as written, or the word alone: a plain string.
+    try expectSpans(host, "\"Select all\" fn", 0, "\"Select all\":string fn:keyword", 0);
+    try expectSpans(host, "\"SELECT\" fn", 0, "\"SELECT\":string fn:keyword", 0);
+    // Strings inside the language hold no language of their own.
+    try expectSpans(host, "\"SELECT 'x'\"", 0, "\":string SELECT:keyword 'x'\":string", 0);
+
+    // Undecided while only space, then SQL with its comment over lines.
+    try expectSpans(host, "f(\"", 0, "f:function (:punctuation \":string", 0x102);
+    try expectSpans(host, "  SELECT /* a", 0x102, "SELECT:keyword /* a:comment", 0x302);
+    try expectSpans(host, "b */ FROM t\")", 0x302, "b */:comment FROM:keyword \":string ):punctuation", 0);
+    // A plain string stays plain on its next lines.
+    try expectSpans(host, "\"Hello", 0, "\"Hello:string", 0x002);
+    try expectSpans(host, "SELECT x\" fn", 0x002, "SELECT x\":string fn:keyword", 0);
+
+    // A language without opening words: always, and its quotes keep their style.
+    try expectSpans(host, "<s>let x</s> fn", 0, "<s:keyword let:keyword </s>:keyword fn:keyword", 0);
+    try expectSpans(host, "<s>", 0, "<s:keyword", 0x203);
+    try expectSpans(host, "let </s>", 0x203, "let:keyword </s>:keyword", 0);
 }
 
 fn testDocument(text: []const u8) !Document {
