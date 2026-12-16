@@ -211,6 +211,24 @@ test "a wide character is drawn without a space for its second cell" {
     try session.waitForTerminal("\u{4E2D}\u{6587}-ok");
 }
 
+test "an emoji of several characters keeps the columns programs count, and copies whole" {
+    if (windows) return error.SkipZigTest; // cmd.exe's code page is not UTF-8
+    var session: Session = undefined;
+    try session.init();
+    defer session.deinit();
+    session.editor.bottom.size = 30;
+    _ = session.press("ctrl+`");
+    // A man, a joiner and a woman: 4 columns, as wcwidth counts them.
+    session.typeKeys("printf 'W");
+    _ = session.send(.{ .text = "\u{1F468}\u{200D}\u{1F469}" });
+    run(&session, "|en''d\\n'");
+    const shown = "W\u{1F468}\u{200D}\u{1F469}  |end";
+    try session.waitForTerminal(shown);
+    const row = textAt(&session, shown);
+    session.drag(row.x + 9 * 8 + 1, row.y + 8, row.x + 2, row.y + 8);
+    try testing.expectEqualStrings("W\u{1F468}\u{200D}\u{1F469}|end", session.press("ctrl+shift+c").?.copy);
+}
+
 test "the wheel goes to a fullscreen program that asks for the mouse" {
     if (windows) return error.SkipZigTest;
     var session: Session = undefined;

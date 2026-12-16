@@ -71,6 +71,42 @@ pub fn isEmoji(cp: u21) bool {
     return (cp >= 0x1F000 or (cp >= 0x2300 and cp <= 0x2BFF)) and width(cp) == 2;
 }
 
+/// Bytes of the character at the start of `text`, with the ones that make
+/// one emoji of it: a variation selector, a skin tone, joined emoji, the
+/// second letter of a flag. `text` must not be empty.
+pub fn cluster(text: []const u8) usize {
+    var len: usize = decode(text).len;
+    // Nothing in ASCII joins what is before it.
+    while (len < text.len and text[len] >= 0x80) {
+        const char = decode(text[len..]);
+        if (!extends(text[0..len], char.cp)) break;
+        len += char.len;
+    }
+    return len;
+}
+
+/// `cp` is part of the emoji that `sequence` started.
+pub fn extends(sequence: []const u8, cp: u21) bool {
+    const first = decode(sequence).cp;
+    const last = decode(sequence[prev(sequence, sequence.len)..]).cp;
+    const emoji = isEmoji(first) or first >= 0x1F000 or first >= 0x2000 and first < 0x2C00 or first == 0xA9 or first == 0xAE or
+        first == 0x3030 or first == 0x303D or first == 0x3297 or first == 0x3299;
+    return switch (cp) {
+        0xFE0F => emoji or first < 0x80 and std.ascii.isDigit(@intCast(first)) or first == '#' or first == '*',
+        0x20E3 => first < 0x80,
+        0x200D, 0x1F3FB...0x1F3FF, 0xE0020...0xE007F => emoji,
+        // Two regional indicators are a flag.
+        0x1F1E6...0x1F1FF => sequence.len == 4 and first >= 0x1F1E6 and first <= 0x1F1FF or last == 0x200D,
+        else => last == 0x200D and emoji and width(cp) > 0,
+    };
+}
+
+/// Columns the cluster takes: an emoji of several characters is wide.
+pub fn clusterColumns(text: []const u8) u2 {
+    const first = decode(text);
+    return if (text.len > first.len) 2 else columns(first.cp);
+}
+
 const Range = struct { u21, u21 };
 
 fn inRanges(cp: u21, ranges: []const Range) bool {
@@ -108,6 +144,16 @@ const wide = [_]Range{
 };
 
 const testing = std.testing;
+
+test "a sequence that is one emoji is one cluster" {
+    for ([_][]const u8{ "\u{26A0}\u{FE0F}", "\u{3030}\u{FE0F}", "\u{1F44D}\u{1F3FD}", "\u{1F1F2}\u{1F1FD}", "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}", "1\u{FE0F}\u{20E3}", "\u{2764}\u{FE0F}\u{200D}\u{1F525}" }) |emoji| {
+        try testing.expectEqual(emoji.len, cluster(emoji));
+        try testing.expectEqual(@as(u2, 2), clusterColumns(emoji));
+    }
+    for ([_][]const u8{ "ab", "\u{E9}\u{E9}", "\u{4E2D}\u{6587}", "\u{1F600}\u{1F600}", "a\u{200D}" }) |two| {
+        try testing.expect(cluster(two) < two.len);
+    }
+}
 
 test "decode ASCII, 2-, 3- and 4-byte characters" {
     try testing.expectEqual(Char{ .cp = 'a', .len = 1 }, decode("a"));

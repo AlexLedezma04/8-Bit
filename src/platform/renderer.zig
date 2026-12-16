@@ -113,7 +113,7 @@ pub const Renderer = struct {
             var color = tint;
             if (placed.system != null or placed.emoji != null) {
                 // Drawn into a full cache, so what waits for it goes first.
-                if (self.cache.get(placed.cp, font) == null and self.cache.full()) {
+                if (self.cache.get(placed.key, font) == null and self.cache.full()) {
                     self.drawQuads(source, quads[0..count]);
                     count = 0;
                     self.cache.reset(self.zoom);
@@ -158,15 +158,15 @@ pub const Renderer = struct {
             @memset(blank, 0);
             self.system = try createTexture(self.handle, Cache.size, Cache.size, blank, c.SDL_SCALEMODE_NEAREST);
         }
-        if (self.cache.get(placed.cp, font)) |entry| return entry;
+        if (self.cache.get(placed.key, font)) |entry| return entry;
         const glyph = if (placed.emoji) |emoji| blk: {
             // A picture that cannot be read leaves an empty slot.
-            const image = (emoji.render(allocator, placed.cp, self.cache.emojiSize()) catch null) orelse
+            const image = (emoji.render(allocator, placed.sequence, self.cache.emojiSize()) catch null) orelse
                 Image{ .width = 0, .height = 0, .pixels = &.{} };
             defer image.deinit(allocator);
-            break :blk try self.cache.addColor(allocator, image, placed.cp, font);
+            break :blk try self.cache.addColor(allocator, image, placed.key, font);
         } else try self.cache.add(allocator, placed.system.?, placed.cp, font);
-        const entry = self.cache.get(placed.cp, font).?;
+        const entry = self.cache.get(placed.key, font).?;
         if (glyph.w == 0 or glyph.h == 0) return entry;
         const area: c.SDL_Rect = .{ .x = glyph.x, .y = glyph.y, .w = glyph.w, .h = glyph.h };
         if (!c.SDL_UpdateTexture(self.system.?, &area, &self.cache.pixels, @as(c_int, glyph.w) * 4)) return sdlError("SDL_UpdateTexture");

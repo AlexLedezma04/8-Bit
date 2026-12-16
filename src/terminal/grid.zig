@@ -37,10 +37,10 @@ pub const Cell = struct {
     /// The char of the right half of a wide character.
     pub const spacer: u21 = 0;
 
-    /// What is drawn or copied: the spacer is a blank.
-    pub fn shown(self: Cell) u21 {
-        return if (self.char == spacer) ' ' else self.char;
-    }
+    /// From here up, `char` is not a character but an emoji of several:
+    /// an index of `Grid.clusters`.
+    const first_cluster: u21 = 0x110000;
+    const max_clusters = 4096;
 };
 
 pub const Point = struct { x: u16 = 0, y: u16 = 0 };
@@ -120,6 +120,8 @@ pub const Grid = struct {
     cursor_visible: bool = true,
     /// DEC line drawing replaces letters with box lines.
     graphics: bool = false,
+    /// The emoji of several characters on screen or in the scrollback.
+    clusters: std.StringArrayHashMapUnmanaged(void) = .empty,
 
     pub const tab_width = 8;
 
@@ -141,6 +143,8 @@ pub const Grid = struct {
         freeScreen(self.allocator, self.lines);
         freeScreen(self.allocator, self.other);
         self.scrollback.deinit(self.allocator);
+        for (self.clusters.keys()) |key| self.allocator.free(key);
+        self.clusters.deinit(self.allocator);
     }
 
     fn blankScreen(allocator: std.mem.Allocator, cols: u16, rows: u16) ![][]Cell {
@@ -183,10 +187,46 @@ pub const Grid = struct {
         return if (index < back) self.scrollback.get(index) else self.lines[index - back];
     }
 
+    /// The UTF-8 of a cell, for drawing and copying: a spacer is a blank.
+    pub fn text(self: *const Grid, cell: Cell, buffer: *[4]u8) []const u8 {
+        if (cell.char >= Cell.first_cluster) return self.clusters.keys()[cell.char - Cell.first_cluster];
+        const char: u21 = if (cell.char == Cell.spacer) ' ' else cell.char;
+        return buffer[0 .. std.unicode.utf8Encode(char, buffer) catch 0];
+    }
+
     // Writing
 
-    /// A wide character takes two cells; a zero-width one is dropped.
+    /// Adds `char` to the emoji before the cursor, if it is part of it.
+    fn join(self: *Grid, char: u21) bool {
+        if (char < 0x80) return false;
+        const row = self.lines[self.cursor.y];
+        var x: usize = if (self.wrap_pending) self.cursor.x + 1 else self.cursor.x;
+        while (x > 0 and row[x - 1].char == Cell.spacer) x -= 1;
+        if (x == 0) return false;
+        var buffer: [4]u8 = undefined;
+        const before = self.text(row[x - 1], &buffer);
+        if (before.len == 0 or before.len > 60 or !utf8.extends(before, char)) return false;
+        var joined: [64]u8 = undefined;
+        @memcpy(joined[0..before.len], before);
+        const len = before.len + (std.unicode.utf8Encode(char, joined[before.len..]) catch return false);
+        const id = self.clusters.getIndex(joined[0..len]) orelse blk: {
+            if (self.clusters.count() == Cell.max_clusters) return false;
+            const key = self.allocator.dupe(u8, joined[0..len]) catch return false;
+            self.clusters.put(self.allocator, key, {}) catch {
+                self.allocator.free(key);
+                return false;
+            };
+            break :blk self.clusters.count() - 1;
+        };
+        row[x - 1].char = @intCast(Cell.first_cluster + id);
+        return true;
+    }
+
+    /// A wide character takes two cells; a zero-width one is dropped. One
+    /// that is part of an emoji joins it, and still takes its cells, so
+    /// programs know where the cursor is.
     pub fn print(self: *Grid, char: u21) void {
+        const joined = self.join(char);
         const wide = switch (utf8.width(char)) {
             0 => return,
             1 => false,
@@ -197,7 +237,7 @@ pub const Grid = struct {
             self.lineFeed();
         }
         const row = self.lines[self.cursor.y];
-        row[self.cursor.x] = .{ .char = if (self.graphics) lineDrawing(char) else char, .style = self.style };
+        row[self.cursor.x] = .{ .char = if (joined) Cell.spacer else if (self.graphics) lineDrawing(char) else char, .style = self.style };
         if (wide and self.cursor.x + 1 < self.cols) {
             self.cursor.x += 1;
             row[self.cursor.x] = .{ .char = Cell.spacer, .style = self.style };
@@ -542,7 +582,12 @@ fn printAll(grid: *Grid, text: []const u8) void {
 fn expectLine(grid: *const Grid, index: usize, expected: []const u8) !void {
     var buffer: [256]u8 = undefined;
     var len: usize = 0;
-    for (grid.line(index)) |cell| len += std.unicode.utf8Encode(cell.shown(), buffer[len..]) catch unreachable;
+    for (grid.line(index)) |cell| {
+        var bytes: [4]u8 = undefined;
+        const part = grid.text(cell, &bytes);
+        @memcpy(buffer[len..][0..part.len], part);
+        len += part.len;
+    }
     try testing.expectEqualStrings(expected, std.mem.trimEnd(u8, buffer[0..len], " "));
 }
 

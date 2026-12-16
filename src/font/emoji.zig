@@ -4,6 +4,7 @@
 const std = @import("std");
 const png = @import("../platform/png.zig");
 const Face = @import("truetype.zig").Face;
+const utf8 = @import("../core/utf8.zig");
 
 pub const Emoji = struct {
     bytes: []const u8,
@@ -52,10 +53,74 @@ pub const Emoji = struct {
         return 0;
     }
 
+    /// The glyph of an emoji of one or several characters, or 0. Without a
+    /// picture of them together, it is the first one's.
+    pub fn glyphFor(self: *const Emoji, sequence: []const u8) u16 {
+        // Fonts differ: some list the variation selector, most leave it out.
+        for ([_]bool{ false, true }) |selector| {
+            var glyphs: [16]u16 = undefined;
+            var count: usize = 0;
+            var at: usize = 0;
+            while (at < sequence.len and count < glyphs.len) {
+                const char = utf8.decode(sequence[at..]);
+                at += char.len;
+                if (char.cp == 0xFE0F and !selector) continue;
+                glyphs[count] = std.math.cast(u16, self.glyphOf(char.cp)) orelse 0;
+                count += 1;
+            }
+            if (count == 1) return glyphs[0];
+            if (self.ligature(glyphs[0..count])) |found| return found;
+        }
+        return std.math.cast(u16, self.glyphOf(utf8.decode(sequence).cp)) orelse 0;
+    }
+
+    /// The one glyph the GSUB table puts for `glyphs`.
+    fn ligature(self: *const Emoji, glyphs: []const u16) ?u16 {
+        const b = self.bytes;
+        const gsub = table(b, "GSUB") orelse return null;
+        const lookups = gsub + (int(u16, b, gsub + 8) orelse return null);
+        for (0..int(u16, b, lookups) orelse return null) |i| {
+            const lookup = lookups + (int(u16, b, lookups + 2 + 2 * i) orelse return null);
+            const kind = int(u16, b, lookup) orelse return null;
+            for (0..int(u16, b, lookup + 4) orelse return null) |j| {
+                var sub = lookup + (int(u16, b, lookup + 6 + 2 * j) orelse return null);
+                // 7 points to a table too far for a 16 bit offset.
+                if (kind == 7) {
+                    if (int(u16, b, sub + 2) != 4) continue;
+                    sub += int(u32, b, sub + 4) orelse return null;
+                } else if (kind != 4) continue;
+                const set_index = covered(b, sub + (int(u16, b, sub + 2) orelse return null), glyphs[0]) orelse continue;
+                const set = sub + (int(u16, b, sub + 6 + 2 * set_index) orelse return null);
+                next: for (0..int(u16, b, set) orelse return null) |k| {
+                    const rule = set + (int(u16, b, set + 2 + 2 * k) orelse return null);
+                    if (int(u16, b, rule + 2) != @as(u16, @intCast(glyphs.len))) continue;
+                    for (glyphs[1..], 0..) |glyph, n| if (int(u16, b, rule + 4 + 2 * n) != glyph) continue :next;
+                    return int(u16, b, rule);
+                }
+            }
+        }
+        return null;
+    }
+
+    /// Where `glyph` is in a coverage table.
+    fn covered(b: []const u8, at: usize, glyph: u16) ?usize {
+        const format = int(u16, b, at) orelse return null;
+        for (0..int(u16, b, at + 2) orelse return null) |i| {
+            if (format == 1) {
+                if (int(u16, b, at + 4 + 2 * i) == glyph) return i;
+            } else {
+                const first = int(u16, b, at + 4 + 6 * i) orelse return null;
+                const last = int(u16, b, at + 6 + 6 * i) orelse return null;
+                if (glyph >= first and glyph <= last) return @as(usize, int(u16, b, at + 8 + 6 * i) orelse return null) + glyph - first;
+            }
+        }
+        return null;
+    }
+
     /// The emoji as RGBA, at most `size` pixels wide and high. Null when the
-    /// font has no color picture of `cp`.
-    pub fn render(self: *const Emoji, allocator: std.mem.Allocator, cp: u21, size: u32) !?png.Image {
-        const glyph = std.math.cast(u16, self.glyphOf(cp)) orelse return null;
+    /// font has no color picture of it.
+    pub fn render(self: *const Emoji, allocator: std.mem.Allocator, sequence: []const u8, size: u32) !?png.Image {
+        const glyph = self.glyphFor(sequence);
         if (glyph == 0) return null;
         switch (self.kind) {
             .pictures => |at| {
@@ -189,7 +254,7 @@ test "layers are drawn in their colors" {
     std.mem.writeInt(u32, group[4..8], 0x1F600, .big);
     std.mem.writeInt(u32, group[8..12], face.glyphOf('o'), .big);
     const font: Emoji = .{ .bytes = bytes, .groups = &group, .kind = .{ .layers = .{ .colr = code.len, .cpal = code.len + colr.len, .face = face } } };
-    const image = (try font.render(testing.allocator, 0x1F600, 32)).?;
+    const image = (try font.render(testing.allocator, "\u{1F600}", 32)).?;
     defer image.deinit(testing.allocator);
     var red: usize = 0;
     var blue: usize = 0;
@@ -200,5 +265,5 @@ test "layers are drawn in their colors" {
         if (pixel[3] == 255 and pixel[2] == 255 and pixel[0] == 0) blue += 1;
     }
     try testing.expect(red > 0 and blue > 0);
-    try testing.expect(try font.render(testing.allocator, 'a', 32) == null);
+    try testing.expect(try font.render(testing.allocator, "a", 32) == null);
 }

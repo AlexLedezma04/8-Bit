@@ -230,8 +230,7 @@ pub const TerminalPanel = struct {
             for (cells[first..@max(first, end)]) |cell| {
                 var buffer: [4]u8 = undefined;
                 if (cell.char == Cell.spacer) continue;
-                const len = std.unicode.utf8Encode(cell.char, &buffer) catch 1;
-                text.appendSlice(allocator, buffer[0..len]) catch return null;
+                text.appendSlice(allocator, grid.text(cell, &buffer)) catch return null;
             }
             text.shrinkRetainingCapacity(start + std.mem.trimEnd(u8, text.items[start..], " ").len);
             if (index != range[1].line) text.append(allocator, '\n') catch return null;
@@ -262,7 +261,7 @@ pub const TerminalPanel = struct {
         const grid = &session.grid;
         const first = self.firstLine(grid);
         const painter: Painter = .{ .canvas = canvas, .look = look, .area = area, .selection = self.selection() };
-        for (0..grid.rows) |row| painter.line(grid.line(first + row), first + row, row);
+        for (0..grid.rows) |row| painter.line(grid, grid.line(first + row), first + row, row);
         const bottom = first + grid.rows == grid.lineCount();
         if (focused and bottom and grid.cursor_visible) painter.cursor(grid);
     }
@@ -324,18 +323,34 @@ const Painter = struct {
     }
 
     /// One line, as runs of cells with the same colors.
-    fn line(self: Painter, cells: []const Cell, index: usize, row: usize) void {
+    fn line(self: Painter, grid: *const Grid, cells: []const Cell, index: usize, row: usize) void {
         var buffer: [512]u8 = undefined;
         var start: usize = 0;
         while (start < cells.len) {
             const colors = self.colorsOf(cells[start], self.isSelected(index, start));
             var end = start;
             var len: usize = 0;
-            while (end < cells.len and len + 4 <= buffer.len) : (end += 1) {
+            // Cells that the text before them already covers.
+            var covered: usize = 0;
+            while (end < cells.len) : (end += 1) {
                 if (!std.meta.eql(self.colorsOf(cells[end], self.isSelected(index, end)), colors)) break;
-                // A wide character fills its spacer, unless the run starts there.
-                if (cells[end].char == Cell.spacer and end > start) continue;
-                len += std.unicode.utf8Encode(cells[end].shown(), buffer[len..]) catch 0;
+                const blank = cells[end].char == Cell.spacer or cells[end].char == ' ';
+                if (covered > 0 and blank) {
+                    covered -= 1;
+                    continue;
+                }
+                var bytes: [4]u8 = undefined;
+                var part = grid.text(cells[end], &bytes);
+                // An emoji is drawn two cells wide, if the second is free.
+                var wide = utf8.clusterColumns(part) == 2;
+                if (wide and end + 1 < cells.len and cells[end + 1].char != Cell.spacer and cells[end + 1].char != ' ') {
+                    part = part[0..utf8.decode(part).len];
+                    wide = false;
+                }
+                if (len + part.len > buffer.len) break;
+                @memcpy(buffer[len..][0..part.len], part);
+                len += part.len;
+                covered = @intFromBool(wide);
             }
             const rect = self.cellRect(start, row, end - start);
             if (!std.meta.eql(colors.bg, self.look.theme.background)) self.canvas.fillRect(rect, colors.bg);
@@ -355,10 +370,10 @@ const Painter = struct {
     fn cursor(self: Painter, grid: *const Grid) void {
         const at = grid.cursor;
         const cell = grid.lines[at.y][at.x];
-        const rect = self.cellRect(at.x, at.y, utf8.columns(cell.shown()));
+        var bytes: [4]u8 = undefined;
+        const text = grid.text(cell, &bytes);
+        const rect = self.cellRect(at.x, at.y, utf8.columns(utf8.decode(text).cp));
         self.canvas.fillRect(rect, self.look.theme.cursor);
-        var buffer: [4]u8 = undefined;
-        const len = std.unicode.utf8Encode(cell.shown(), &buffer) catch return;
-        if (cell.shown() != ' ') self.canvas.drawText(rect.x, rect.y, buffer[0..len], self.look.theme.background);
+        if (cell.char != ' ' and cell.char != Cell.spacer) self.canvas.drawText(rect.x, rect.y, text, self.look.theme.background);
     }
 };

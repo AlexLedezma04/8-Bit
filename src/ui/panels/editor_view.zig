@@ -443,9 +443,9 @@ const Painter = struct {
                 ink = cell_ink;
             }
             const pad = x - next_x;
-            if (len + pad + cell.char.len > text.len) break;
+            if (len + pad + cell.len > text.len) break;
             @memset(text[len..][0..pad], ' ');
-            len += pad + doc.buffer.copy(cell.pos, text[len + pad ..][0..cell.char.len]).len;
+            len += pad + doc.buffer.copy(cell.pos, text[len + pad ..][0..cell.len]).len;
             next_x = x + cell.width;
         }
         self.drawRun(visible, wrap, run_x, text[0..len], ink);

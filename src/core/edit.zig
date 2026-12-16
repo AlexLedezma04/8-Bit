@@ -33,7 +33,8 @@ pub const Move = union(enum) {
 };
 
 /// One character of a line and the screen columns it takes.
-pub const Cell = struct { pos: usize, column: usize, width: usize, char: utf8.Char };
+/// `len` is its bytes: an emoji of several characters is one cell.
+pub const Cell = struct { pos: usize, column: usize, width: usize, len: usize, char: utf8.Char };
 
 /// Walks the characters of one line. A tab reaches to the next tab stop;
 /// wide characters, such as Chinese ones, take two columns, others one.
@@ -47,13 +48,15 @@ pub const CellIterator = struct {
         if (self.pos >= self.end) return null;
         const tab_width = self.doc.tab_width;
         const char = self.doc.buffer.charAt(self.pos);
+        const len = self.doc.clusterLen(self.pos);
         const cell: Cell = .{
             .pos = self.pos,
             .column = self.column,
-            .width = if (char.cp == '\t') tab_width - self.column % tab_width else utf8.columns(char.cp),
+            .width = if (char.cp == '\t') tab_width - self.column % tab_width else if (len > char.len) 2 else utf8.columns(char.cp),
+            .len = len,
             .char = char,
         };
-        self.pos += char.len;
+        self.pos += len;
         self.column += cell.width;
         return cell;
     }
@@ -287,20 +290,39 @@ pub const Document = struct {
         };
     }
 
-    /// Character boundary after `pos`. CRLF is one character.
-    fn next(self: *const Document, pos: usize) usize {
-        var window: [4]u8 = undefined;
+    /// Longer than any emoji.
+    const cluster_window = 64;
+
+    /// Bytes of the character or emoji at `pos`.
+    fn clusterLen(self: *const Document, pos: usize) usize {
+        var window: [cluster_window]u8 = undefined;
         const text = self.buffer.copy(pos, &window);
-        if (text.len == 0) return pos;
-        if (std.mem.startsWith(u8, text, "\r\n")) return pos + 2;
-        return pos + utf8.decode(text).len;
+        return if (text.len == 0) 0 else utf8.cluster(text);
+    }
+
+    /// Character boundary after `pos`. CRLF and an emoji are one character.
+    fn next(self: *const Document, pos: usize) usize {
+        var window: [2]u8 = undefined;
+        if (std.mem.eql(u8, self.buffer.copy(pos, &window), "\r\n")) return pos + 2;
+        return pos + self.clusterLen(pos);
     }
 
     fn prev(self: *const Document, pos: usize) usize {
-        var window: [4]u8 = undefined;
+        var window: [cluster_window]u8 = undefined;
         const text = self.buffer.copy(pos -| window.len, window[0..@min(window.len, pos)]);
         if (std.mem.endsWith(u8, text, "\r\n")) return pos - 2;
-        return pos - (text.len - utf8.prev(text, text.len));
+        if (text.len == 0) return pos;
+        // Walk forward from the last ASCII character before the end, which
+        // surely starts a cluster.
+        var start = text.len;
+        while (start > 0 and text[start - 1] >= 0x80) start -= 1;
+        start -|= 1;
+        while (start < text.len - 1 and text[start] & 0xC0 == 0x80) start += 1;
+        while (true) {
+            const len = utf8.cluster(text[start..]);
+            if (start + len >= text.len) return pos - (text.len - start);
+            start += len;
+        }
     }
 
     fn isWordAt(self: *const Document, pos: usize) bool {
@@ -790,4 +812,21 @@ test "every change raises the revision; a read-only text cannot change" {
     try testing.expectError(error.ReadOnly, doc.undo());
     try expectText(&doc.buffer, "xabc");
     try testing.expectEqual(typed, doc.revision);
+}
+
+test "an emoji of several characters is one character to the cursor" {
+    var doc = try testDocument("a\u{1F468}\u{200D}\u{1F469}\u{1F1F2}\u{1F1FD}b");
+    defer doc.deinit();
+    doc.move(.file_end, false);
+    for ([_]usize{ 20, 12, 1, 0 }) |pos| {
+        doc.move(.left, false);
+        try testing.expectEqual(pos, doc.cursor.pos);
+    }
+    for ([_]usize{ 1, 12, 20 }) |pos| {
+        doc.move(.right, false);
+        try testing.expectEqual(pos, doc.cursor.pos);
+    }
+    try testing.expectEqual(@as(usize, 5), doc.columnOf(doc.cursor.pos));
+    try doc.delete(.left);
+    try expectText(&doc.buffer, "a\u{1F468}\u{200D}\u{1F469}b");
 }

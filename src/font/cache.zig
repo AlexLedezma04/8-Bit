@@ -17,7 +17,7 @@ pub const Cache = struct {
     const pad = 1;
     const max_zoom = 4;
 
-    glyphs: std.AutoHashMapUnmanaged(struct { u21, fonts.Kind }, Entry) = .empty,
+    glyphs: std.AutoHashMapUnmanaged(struct { u64, fonts.Kind }, Entry) = .empty,
     used: usize = 0,
     zoom: u8 = 1,
     /// RGBA of the slot filled last.
@@ -46,8 +46,8 @@ pub const Cache = struct {
         return self.used == (size / (self.slotWidth() + pad)) * (size / (self.slotHeight() + pad));
     }
 
-    pub fn get(self: *const Cache, cp: u21, kind: fonts.Kind) ?Entry {
-        return self.glyphs.get(.{ cp, kind });
+    pub fn get(self: *const Cache, key: u64, kind: fonts.Kind) ?Entry {
+        return self.glyphs.get(.{ key, kind });
     }
 
     /// Draws `cp` of `face` into the next slot, whose pixels are now in
@@ -80,16 +80,16 @@ pub const Cache = struct {
 
     /// Puts a color picture, at most `emojiSize` wide and high, into the next
     /// slot, centered in two cells. Not when `full`.
-    pub fn addColor(self: *Cache, allocator: std.mem.Allocator, image: Image, cp: u21, kind: fonts.Kind) !Glyph {
+    pub fn addColor(self: *Cache, allocator: std.mem.Allocator, image: Image, key: u64, kind: fonts.Kind) !Glyph {
         const w = @min(image.width, self.slotWidth());
         const h = @min(image.height, self.slotHeight());
         const left: i32 = @intCast((self.slotWidth() - w) / 2);
-        const entry = try self.take(allocator, cp, kind, w, h, left, @intCast((self.slotHeight() - h) / 2), true);
+        const entry = try self.take(allocator, key, kind, w, h, left, @intCast((self.slotHeight() - h) / 2), true);
         for (0..h) |y| @memcpy(self.pixels[y * w * 4 ..][0 .. w * 4], image.pixels[y * image.width * 4 ..][0 .. w * 4]);
         return entry.glyph;
     }
 
-    fn take(self: *Cache, allocator: std.mem.Allocator, cp: u21, kind: fonts.Kind, w: usize, h: usize, left: i32, top: i32, color: bool) !Entry {
+    fn take(self: *Cache, allocator: std.mem.Allocator, key: u64, kind: fonts.Kind, w: usize, h: usize, left: i32, top: i32, color: bool) !Entry {
         const columns = size / (self.slotWidth() + pad);
         const entry: Entry = .{ .color = color, .glyph = .{
             .x = @intCast(self.used % columns * (self.slotWidth() + pad)),
@@ -99,7 +99,7 @@ pub const Cache = struct {
             .left = @intCast(left),
             .top = @intCast(top),
         } };
-        try self.glyphs.put(allocator, .{ cp, kind }, entry);
+        try self.glyphs.put(allocator, .{ key, kind }, entry);
         self.used += 1;
         return entry;
     }
