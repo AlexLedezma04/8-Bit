@@ -47,6 +47,11 @@ const count = blk: {
     break :blk total;
 };
 
+/// The built-in fonts draw `cp`; else a system font has to.
+pub fn has(cp: u21) bool {
+    return slot(cp) != 0;
+}
+
 /// Slot of a character; 0 is the box.
 fn slot(cp: u21) usize {
     var base: usize = 1;

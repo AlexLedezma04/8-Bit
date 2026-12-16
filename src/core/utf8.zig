@@ -59,6 +59,12 @@ pub fn width(cp: u21) u2 {
     return if (inRanges(cp, &wide)) 2 else 1;
 }
 
+/// Columns a character takes in the editor. As `width`, but a zero-width
+/// one keeps a column, so the cursor can reach it.
+pub fn columns(cp: u21) u2 {
+    return @max(width(cp), 1);
+}
+
 const Range = struct { u21, u21 };
 
 fn inRanges(cp: u21, ranges: []const Range) bool {

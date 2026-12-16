@@ -446,7 +446,7 @@ const Painter = struct {
             if (len + pad + cell.char.len > text.len) break;
             @memset(text[len..][0..pad], ' ');
             len += pad + doc.buffer.copy(cell.pos, text[len + pad ..][0..cell.char.len]).len;
-            next_x = x + 1;
+            next_x = x + cell.width;
         }
         self.drawRun(visible, wrap, run_x, text[0..len], ink);
     }

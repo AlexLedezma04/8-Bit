@@ -18,6 +18,8 @@
   Uses your `git` program; everything else works without it.
 - **Terminal built in**: a real pty terminal inside the window, with
   scrollback, wide characters and the symbols terminal programs draw.
+- **Other scripts**: Cyrillic, Greek, Chinese, Japanese, Korean and more, drawn
+  with the fonts installed on your system (fontconfig on Linux).
 - **File tree** for the open folder.
 - **Themes**: dark and light included, or write your own.
 - **Windows and Linux**, x86_64 and ARM64, X11 and Wayland.

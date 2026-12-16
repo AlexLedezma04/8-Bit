@@ -6,6 +6,9 @@ const Color = @import("../ui/theme.zig").Color;
 const Rect = @import("../ui/layout.zig").Rect;
 const fonts = @import("../font/fonts.zig");
 const Atlas = @import("../font/atlas.zig").Atlas;
+const Glyph = @import("../font/atlas.zig").Glyph;
+const Cache = @import("../font/cache.zig").Cache;
+const Face = @import("../font/truetype.zig").Face;
 const png = @import("png.zig");
 const canvas_zig = @import("../ui/canvas.zig");
 const Canvas = canvas_zig.Canvas;
@@ -31,6 +34,9 @@ pub const Renderer = struct {
     /// The glyphs at `zoom`, and their texture.
     atlas: Atlas,
     font: *c.SDL_Texture,
+    /// Glyphs of system fonts, and their texture, made when first needed.
+    cache: Cache = .{},
+    system: ?*c.SDL_Texture = null,
     /// The PNG files of the logos, in the order of `Logo`, and each one at
     /// the size it was last drawn, made when needed.
     logo_files: [2][]const u8,
@@ -61,6 +67,7 @@ pub const Renderer = struct {
         self.atlas = atlas;
         self.font = texture;
         self.zoom = zoom;
+        self.cache.reset(zoom);
     }
 
     pub fn canvas(self: *Renderer) Canvas {
@@ -70,6 +77,8 @@ pub const Renderer = struct {
     pub fn deinit(self: *Renderer) void {
         for (self.logos) |logo| if (logo) |made| c.SDL_DestroyTexture(made.texture);
         c.SDL_DestroyTexture(self.font);
+        if (self.system) |texture| c.SDL_DestroyTexture(texture);
+        self.cache.deinit(allocator);
         self.atlas.deinit(allocator);
         c.SDL_DestroyRenderer(self.handle);
     }
@@ -91,17 +100,35 @@ pub const Renderer = struct {
             .b = @as(f32, @floatFromInt(col.b)) / 255,
             .a = @as(f32, @floatFromInt(col.a)) / 255,
         };
-        const atlas_w: f32 = @floatFromInt(self.atlas.width);
-        const atlas_h: f32 = @floatFromInt(self.atlas.height);
         var quads: [batch_size][4]c.SDL_Vertex = undefined;
         var count: usize = 0;
+        // The texture of the quads not yet drawn, and its size.
+        var source = self.font;
+        var source_w: f32 = @floatFromInt(self.atlas.width);
+        var source_h: f32 = @floatFromInt(self.atlas.height);
         var pen: fonts.Pen = .init(font, self.zoom, text);
         while (pen.next()) |placed| {
-            const glyph = self.atlas.glyph(font, placed.cp);
+            var texture = self.font;
+            var glyph = self.atlas.glyph(font, placed.cp);
+            if (placed.system) |face| {
+                // Drawn into a full cache, so what waits for it goes first.
+                if (self.cache.get(placed.cp, font) == null and self.cache.full()) {
+                    self.drawQuads(source, quads[0..count]);
+                    count = 0;
+                    self.cache.reset(self.zoom);
+                }
+                if (self.systemGlyph(face, placed.cp, font)) |found| {
+                    glyph = found;
+                    texture = self.system.?;
+                } else |_| {}
+            }
             if (glyph.w == 0) continue;
-            if (count == batch_size) {
-                self.drawQuads(quads[0..count]);
+            if (count == batch_size or texture != source) {
+                self.drawQuads(source, quads[0..count]);
                 count = 0;
+                source = texture;
+                source_w = if (texture == self.font) @floatFromInt(self.atlas.width) else Cache.size;
+                source_h = if (texture == self.font) @floatFromInt(self.atlas.height) else Cache.size;
             }
             const left = @round(x) + placed.x + @as(f32, @floatFromInt(glyph.left));
             const top = @round(y) + @as(f32, @floatFromInt(glyph.top));
@@ -112,16 +139,36 @@ pub const Renderer = struct {
             for (&quads[count], quad_corners) |*vertex, corner| vertex.* = .{
                 .position = .{ .x = left + corner.x * w, .y = top + corner.y * h },
                 .color = tint,
-                .tex_coord = .{ .x = (gx + corner.x * w) / atlas_w, .y = (gy + corner.y * h) / atlas_h },
+                .tex_coord = .{ .x = (gx + corner.x * w) / source_w, .y = (gy + corner.y * h) / source_h },
             };
             count += 1;
         }
-        self.drawQuads(quads[0..count]);
+        self.drawQuads(source, quads[0..count]);
     }
 
-    fn drawQuads(self: *Renderer, quads: []const [4]c.SDL_Vertex) void {
+    /// The glyph of a system font in the cache, drawn and uploaded if new.
+    fn systemGlyph(self: *Renderer, face: *const Face, cp: u21, font: Font) !Glyph {
+        if (self.system == null) {
+            const blank = try allocator.alloc(u8, Cache.size * Cache.size * 4);
+            defer allocator.free(blank);
+            @memset(blank, 0);
+            self.system = try createTexture(self.handle, Cache.size, Cache.size, blank, c.SDL_SCALEMODE_NEAREST);
+        }
+        if (self.cache.get(cp, font)) |glyph| return glyph;
+        const glyph = try self.cache.add(allocator, face, cp, font);
+        const len = @as(usize, glyph.w) * glyph.h;
+        if (len == 0) return glyph;
+        const pixels = try allocator.alloc(u8, len * 4);
+        defer allocator.free(pixels);
+        for (self.cache.coverage[0..len], 0..) |alpha, i| pixels[i * 4 ..][0..4].* = .{ 0xFF, 0xFF, 0xFF, alpha };
+        const area: c.SDL_Rect = .{ .x = glyph.x, .y = glyph.y, .w = glyph.w, .h = glyph.h };
+        if (!c.SDL_UpdateTexture(self.system.?, &area, pixels.ptr, @as(c_int, glyph.w) * 4)) return sdlError("SDL_UpdateTexture");
+        return glyph;
+    }
+
+    fn drawQuads(self: *Renderer, texture: *c.SDL_Texture, quads: []const [4]c.SDL_Vertex) void {
         if (quads.len == 0) return;
-        _ = c.SDL_RenderGeometry(self.handle, self.font, @ptrCast(quads.ptr), @intCast(quads.len * 4), &quad_indices, @intCast(quads.len * 6));
+        _ = c.SDL_RenderGeometry(self.handle, texture, @ptrCast(quads.ptr), @intCast(quads.len * 4), &quad_indices, @intCast(quads.len * 6));
     }
 
     fn setColor(self: *Renderer, col: Color) void {

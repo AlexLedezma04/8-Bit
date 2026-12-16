@@ -198,6 +198,19 @@ test "text with no key press (ó from a dead key) reaches the shell after a key 
     try session.waitForTerminal("camión-ok");
 }
 
+test "a wide character is drawn without a space for its second cell" {
+    if (windows) return error.SkipZigTest; // cmd.exe's code page is not UTF-8
+    var session: Session = undefined;
+    try session.init();
+    defer session.deinit();
+    _ = session.press("ctrl+`");
+    session.typeKeys("echo ");
+    // Text arrives whole characters at a time.
+    _ = session.send(.{ .text = "\u{4E2D}\u{6587}" });
+    run(&session, "''-ok");
+    try session.waitForTerminal("\u{4E2D}\u{6587}-ok");
+}
+
 test "the wheel goes to a fullscreen program that asks for the mouse" {
     if (windows) return error.SkipZigTest;
     var session: Session = undefined;
@@ -355,8 +368,8 @@ test "wide characters take two cells and copy without the gap; combining marks t
     _ = session.press("ctrl+`");
     // 日, 本 and a combining acute accent, in octal.
     run(&session, "printf 'W\\346\\227\\245\\346\\234\\254e\\314\\201|end\\n'");
-    try session.waitForTerminal("W日 本 e|end");
-    const row = textAt(&session, "W日 本 e|end");
+    try session.waitForTerminal("W日本e|end");
+    const row = textAt(&session, "W日本e|end");
     session.drag(row.x + 10 * 8 + 1, row.y + 8, row.x + 6, row.y + 8);
     try testing.expectEqualStrings("W日本e|end", session.press("ctrl+shift+c").?.copy);
 }

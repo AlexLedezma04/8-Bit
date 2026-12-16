@@ -5,6 +5,8 @@
 const std = @import("std");
 const assets = @import("assets");
 const Face = @import("truetype.zig").Face;
+const atlas = @import("atlas.zig");
+const fallback = @import("fallback.zig");
 const utf8 = @import("../core/utf8.zig");
 
 pub const Kind = enum { code, ui };
@@ -38,6 +40,17 @@ pub fn baseline(kind: Kind, zoom: u8) f32 {
     return @round((row + (ascent + descent) * scale(kind, zoom)) / 2);
 }
 
+/// Scale of a system font's glyph: the UI's text size, made smaller where
+/// it would not fit in the cells of `cp`.
+pub fn fallbackScale(font: *const Face, kind: Kind, zoom: u8, cp: u21) f32 {
+    const z: f32 = @floatFromInt(zoom);
+    const em = font.scaleForEm(ui_em * z);
+    if (kind == .ui) return em;
+    const cells: f32 = @floatFromInt(@as(u32, utf8.columns(cp)) * cell_width);
+    const advance = font.advance(font.glyphOf(cp));
+    return if (advance > 0) @min(em, cells * z / advance) else em;
+}
+
 /// Where each character of a line goes.
 pub const Pen = struct {
     kind: Kind,
@@ -46,7 +59,8 @@ pub const Pen = struct {
     x: f32 = 0,
     scale: f32,
 
-    pub const Placed = struct { cp: u21, glyph: u32, x: f32 };
+    /// `system` is the font of a character the built-in ones lack.
+    pub const Placed = struct { cp: u21, x: f32, system: ?*const Face };
 
     pub fn init(kind: Kind, zoom: u8, text: []const u8) Pen {
         return .{ .kind = kind, .zoom = zoom, .text = text, .scale = scale(kind, zoom) };
@@ -56,12 +70,15 @@ pub const Pen = struct {
         if (self.text.len == 0) return null;
         const char = utf8.decode(self.text);
         self.text = self.text[char.len..];
-        const font = face(self.kind);
-        const glyph = font.glyphOf(char.cp);
-        const placed: Placed = .{ .cp = char.cp, .glyph = glyph, .x = @round(self.x) };
+        const system = if (atlas.has(char.cp)) null else fallback.find(char.cp);
+        const placed: Placed = .{ .cp = char.cp, .x = @round(self.x), .system = system };
         self.x += switch (self.kind) {
-            .code => @floatFromInt(cell_width * @as(u32, self.zoom)),
-            .ui => font.advance(glyph) * self.scale,
+            .code => @floatFromInt(@as(u32, utf8.columns(char.cp)) * cell_width * self.zoom),
+            .ui => blk: {
+                const font = system orelse face(.ui);
+                const s = if (system) |other| fallbackScale(other, .ui, self.zoom, char.cp) else self.scale;
+                break :blk font.advance(font.glyphOf(char.cp)) * s;
+            },
         };
         return placed;
     }
@@ -92,6 +109,10 @@ test "the code font is 8 pixels a character; text sits inside the row" {
         try testing.expect(line > 10 and line < 16);
         try testing.expect(baseline(kind, 2) > line);
     }
+}
+
+test "wide characters take two cells of code text" {
+    try testing.expectEqual(@as(f32, 4 * 8), width(.code, "a\u{4E2D}b", 1));
 }
 
 test "a missing character is glyph 0, the box" {

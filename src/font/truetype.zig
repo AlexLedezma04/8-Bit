@@ -11,6 +11,14 @@ pub const Face = struct {
         return .{ .info = info };
     }
 
+    /// Font `index` of a file, which may hold several. Null when unreadable.
+    pub fn load(bytes: []const u8, index: c_int) ?Face {
+        const offset = c.stbtt_GetFontOffsetForIndex(bytes.ptr, index);
+        var info: c.stbtt_fontinfo = undefined;
+        if (offset < 0 or c.stbtt_InitFont(&info, bytes.ptr, offset) == 0) return null;
+        return .{ .info = info };
+    }
+
     /// Scale from font units to pixels for an em of `px` pixels.
     pub fn scaleForEm(self: *const Face, px: f32) f32 {
         return c.stbtt_ScaleForMappingEmToPixels(&self.info, px);

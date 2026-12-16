@@ -2,6 +2,8 @@
 //! Import every file of this folder here, so `zig build test` runs its tests.
 
 pub const atlas = @import("atlas.zig");
+pub const cache = @import("cache.zig");
+pub const fallback = @import("fallback.zig");
 pub const fonts = @import("fonts.zig");
 pub const truetype = @import("truetype.zig");
 

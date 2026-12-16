@@ -4,6 +4,7 @@
 //! copies, Ctrl+Shift+V pastes, the wheel scrolls back (or goes to a program
 //! that asks for the mouse), Ctrl+Tab switches.
 const std = @import("std");
+const utf8 = @import("../../core/utf8.zig");
 const editor_zig = @import("../../editor/editor.zig");
 const Editor = editor_zig.Editor;
 const Request = editor_zig.Request;
@@ -332,6 +333,8 @@ const Painter = struct {
             var len: usize = 0;
             while (end < cells.len and len + 4 <= buffer.len) : (end += 1) {
                 if (!std.meta.eql(self.colorsOf(cells[end], self.isSelected(index, end)), colors)) break;
+                // A wide character fills its spacer, unless the run starts there.
+                if (cells[end].char == Cell.spacer and end > start) continue;
                 len += std.unicode.utf8Encode(cells[end].shown(), buffer[len..]) catch 0;
             }
             const rect = self.cellRect(start, row, end - start);
@@ -351,9 +354,9 @@ const Painter = struct {
     /// A block over the cell, with its character in the background color.
     fn cursor(self: Painter, grid: *const Grid) void {
         const at = grid.cursor;
-        const rect = self.cellRect(at.x, at.y, 1);
-        self.canvas.fillRect(rect, self.look.theme.cursor);
         const cell = grid.lines[at.y][at.x];
+        const rect = self.cellRect(at.x, at.y, utf8.columns(cell.shown()));
+        self.canvas.fillRect(rect, self.look.theme.cursor);
         var buffer: [4]u8 = undefined;
         const len = std.unicode.utf8Encode(cell.shown(), &buffer) catch return;
         if (cell.shown() != ' ') self.canvas.drawText(rect.x, rect.y, buffer[0..len], self.look.theme.background);

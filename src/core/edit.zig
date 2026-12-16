@@ -36,7 +36,7 @@ pub const Move = union(enum) {
 pub const Cell = struct { pos: usize, column: usize, width: usize, char: utf8.Char };
 
 /// Walks the characters of one line. A tab reaches to the next tab stop;
-/// every other character is one column wide.
+/// wide characters, such as Chinese ones, take two columns, others one.
 pub const CellIterator = struct {
     doc: *const Document,
     pos: usize,
@@ -50,7 +50,7 @@ pub const CellIterator = struct {
         const cell: Cell = .{
             .pos = self.pos,
             .column = self.column,
-            .width = if (char.cp == '\t') tab_width - self.column % tab_width else 1,
+            .width = if (char.cp == '\t') tab_width - self.column % tab_width else utf8.columns(char.cp),
             .char = char,
         };
         self.pos += char.len;
