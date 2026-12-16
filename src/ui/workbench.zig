@@ -235,6 +235,12 @@ pub const Workbench = struct {
                 return .{ .request = editor.checkDisk() };
             },
             .key => |press| return self.onKey(press),
+            // A key's own text comes before its release. Later text, such as
+            // ó from a dead key, has no key press and must not be swallowed.
+            .key_up => {
+                self.swallow_text = false;
+                return .{ .redraw = false };
+            },
             .text => |text| if (!self.swallow_text) {
                 if (!self.typeInPrompt(text)) return self.toPanel(editor.focus, ev);
             },

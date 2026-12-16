@@ -65,6 +65,8 @@ pub const Event = union(enum) {
     redraw,
     focus: bool,
     key: KeyPress,
+    /// A key was let go. Which one does not matter.
+    key_up,
     /// Typed text as UTF-8. Valid until the next event is read.
     text: []const u8,
     mouse_down: MouseDown,

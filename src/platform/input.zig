@@ -87,6 +87,7 @@ fn translate(ev: c.SDL_Event) ?Event {
             .key = keyOf(ev.key.key) orelse .other,
             .mods = modsOf(ev.key.mod),
         } },
+        c.SDL_EVENT_KEY_UP => .key_up,
         c.SDL_EVENT_TEXT_INPUT => .{ .text = std.mem.span(ev.text.text) },
         c.SDL_EVENT_MOUSE_BUTTON_DOWN => .{ .mouse_down = .{
             .x = ev.button.x,

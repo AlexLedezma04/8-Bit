@@ -184,6 +184,20 @@ test "a key without a name (ñ) reaches the shell right after a key the shell ta
     try session.waitForTerminal("niño-ok");
 }
 
+test "text with no key press (ó from a dead key) reaches the shell after a key the shell takes" {
+    if (windows) return error.SkipZigTest; // cmd.exe's code page is not UTF-8
+    var session: Session = undefined;
+    try session.init();
+    defer session.deinit();
+    _ = session.press("ctrl+`");
+    session.typeKeys("echo camix");
+    _ = session.press("backspace");
+    _ = session.send(.key_up);
+    _ = session.send(.{ .text = "ó" });
+    run(&session, "n''-ok");
+    try session.waitForTerminal("camión-ok");
+}
+
 test "the wheel goes to a fullscreen program that asks for the mouse" {
     if (windows) return error.SkipZigTest;
     var session: Session = undefined;
