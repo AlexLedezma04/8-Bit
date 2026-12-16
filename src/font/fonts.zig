@@ -7,6 +7,7 @@ const assets = @import("assets");
 const Face = @import("truetype.zig").Face;
 const atlas = @import("atlas.zig");
 const fallback = @import("fallback.zig");
+const Emoji = @import("emoji.zig").Emoji;
 const utf8 = @import("../core/utf8.zig");
 
 pub const Kind = enum { code, ui };
@@ -60,7 +61,8 @@ pub const Pen = struct {
     scale: f32,
 
     /// `system` is the font of a character the built-in ones lack.
-    pub const Placed = struct { cp: u21, x: f32, system: ?*const Face };
+    /// An emoji with a color picture has `emoji` instead.
+    pub const Placed = struct { cp: u21, x: f32, system: ?*const Face, emoji: ?*const Emoji };
 
     pub fn init(kind: Kind, zoom: u8, text: []const u8) Pen {
         return .{ .kind = kind, .zoom = zoom, .text = text, .scale = scale(kind, zoom) };
@@ -70,11 +72,12 @@ pub const Pen = struct {
         if (self.text.len == 0) return null;
         const char = utf8.decode(self.text);
         self.text = self.text[char.len..];
-        const system = if (atlas.has(char.cp)) null else fallback.find(char.cp);
-        const placed: Placed = .{ .cp = char.cp, .x = @round(self.x), .system = system };
+        const emoji = if (utf8.isEmoji(char.cp)) fallback.emoji(char.cp) else null;
+        const system = if (emoji != null or atlas.has(char.cp)) null else fallback.find(char.cp);
+        const placed: Placed = .{ .cp = char.cp, .x = @round(self.x), .system = system, .emoji = emoji };
         self.x += switch (self.kind) {
             .code => @floatFromInt(@as(u32, utf8.columns(char.cp)) * cell_width * self.zoom),
-            .ui => blk: {
+            .ui => if (emoji != null) @floatFromInt(2 * cell_width * @as(u32, self.zoom)) else blk: {
                 const font = system orelse face(.ui);
                 const s = if (system) |other| fallbackScale(other, .ui, self.zoom, char.cp) else self.scale;
                 break :blk font.advance(font.glyphOf(char.cp)) * s;

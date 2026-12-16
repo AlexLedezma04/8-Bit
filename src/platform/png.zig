@@ -1,4 +1,5 @@
-//! Reads the PNG files the app ships: 8-bit RGBA, not interlaced. No SDL.
+//! Reads PNG files that are not interlaced: 8-bit RGBA, as the app ships,
+//! and palette ones, as emoji fonts hold. No SDL.
 const std = @import("std");
 
 pub const Image = struct {
@@ -42,6 +43,10 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) !Image {
     var height: u32 = 0;
     var data: std.ArrayList(u8) = .empty;
     defer data.deinit(allocator);
+    var depth: u8 = 8;
+    var indexed = false;
+    var palette: []const u8 = "";
+    var alphas: []const u8 = "";
     var at: usize = signature.len;
     while (at + 12 <= bytes.len) {
         const len = std.mem.readInt(u32, bytes[at..][0..4], .big);
@@ -51,13 +56,22 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) !Image {
         if (std.mem.eql(u8, kind, "IHDR")) {
             width = std.mem.readInt(u32, body[0..4], .big);
             height = std.mem.readInt(u32, body[4..8], .big);
-            // Depth 8, RGBA, no interlace.
-            if (body[8] != 8 or body[9] != 6 or body[12] != 0) return error.Unsupported;
+            depth = body[8];
+            indexed = body[9] == 3;
+            const rgba = body[9] == 6 and depth == 8;
+            const small = indexed and (depth == 1 or depth == 2 or depth == 4 or depth == 8);
+            if (!(rgba or small) or body[12] != 0) return error.Unsupported;
+        } else if (std.mem.eql(u8, kind, "PLTE")) {
+            palette = body;
+        } else if (std.mem.eql(u8, kind, "tRNS")) {
+            alphas = body;
         } else if (std.mem.eql(u8, kind, "IDAT")) {
             try data.appendSlice(allocator, body);
         } else if (std.mem.eql(u8, kind, "IEND")) break;
     }
-    const stride = @as(usize, width) * 4;
+    // Bytes of a row, and how far back the filters look.
+    const stride = if (indexed) (@as(usize, width) * depth + 7) / 8 else @as(usize, width) * 4;
+    const step: usize = if (indexed) 1 else 4;
     // Each row starts with its filter byte.
     const raw = try allocator.alloc(u8, (stride + 1) * height);
     defer allocator.free(raw);
@@ -74,9 +88,9 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) !Image {
         const out = pixels[y * stride ..][0..stride];
         const above: ?[]const u8 = if (y > 0) pixels[(y - 1) * stride ..][0..stride] else null;
         for (out, row, 0..) |*pixel, value, i| {
-            const a: u8 = if (i >= 4) out[i - 4] else 0;
+            const a: u8 = if (i >= step) out[i - step] else 0;
             const b: u8 = if (above) |up| up[i] else 0;
-            const c: u8 = if (i >= 4) if (above) |up| up[i - 4] else 0 else 0;
+            const c: u8 = if (i >= step) if (above) |up| up[i - step] else 0 else 0;
             pixel.* = value +% switch (filter) {
                 0 => 0,
                 1 => a,
@@ -87,7 +101,23 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) !Image {
             };
         }
     }
-    return .{ .width = width, .height = height, .pixels = pixels };
+    if (!indexed) return .{ .width = width, .height = height, .pixels = pixels };
+
+    // Each number of `depth` bits picks a color of the palette.
+    const colors = try allocator.alloc(u8, @as(usize, width) * height * 4);
+    errdefer allocator.free(colors);
+    for (0..height) |y| for (0..width) |x| {
+        const bit = x * depth;
+        const shift: u3 = @intCast(8 - depth - bit % 8);
+        const mask: u8 = @intCast((@as(u16, 1) << @intCast(depth)) - 1);
+        const index: usize = (pixels[y * stride + bit / 8] >> shift) & mask;
+        if (index * 3 + 3 > palette.len) return error.Unsupported;
+        const out = colors[(y * width + x) * 4 ..][0..4];
+        out[0..3].* = palette[index * 3 ..][0..3].*;
+        out[3] = if (index < alphas.len) alphas[index] else 255;
+    };
+    allocator.free(pixels);
+    return .{ .width = width, .height = height, .pixels = colors };
 }
 
 fn paeth(a: u8, b: u8, c: u8) u8 {
@@ -121,6 +151,19 @@ test "every row filter: none, sub, up, average and paeth" {
         20, 186, 50, 255, 23, 186, 90, 155, 30, 179, 50, 255, 33, 179, 90, 155,
         40, 172, 50, 255, 43, 172, 90, 155,
     }, image.pixels);
+}
+
+test "a palette picture, with its alpha" {
+    // 3x1 at 2 bits: red, half green, blue.
+    const file = "\x89PNG\r\n\x1a\n" ++
+        "\x00\x00\x00\x0dIHDR\x00\x00\x00\x03\x00\x00\x00\x01\x02\x03\x00\x00\x00crc." ++
+        "\x00\x00\x00\x09PLTE\xff\x00\x00\x00\xff\x00\x00\x00\xffcrc." ++
+        "\x00\x00\x00\x02tRNS\xff\x80crc." ++
+        "\x00\x00\x00\x0dIDAT\x78\x01\x01\x02\x00\xfd\xff\x00\x18\x00\x1a\x00\x19crc." ++
+        "\x00\x00\x00\x00IENDcrc.";
+    const image = try decode(testing.allocator, file);
+    defer image.deinit(testing.allocator);
+    try testing.expectEqualSlices(u8, &.{ 255, 0, 0, 255, 0, 255, 0, 128, 0, 0, 255, 255 }, image.pixels);
 }
 
 test "shrink averages what each pixel covers, by alpha" {

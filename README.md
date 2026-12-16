@@ -20,6 +20,8 @@
   scrollback, wide characters and the symbols terminal programs draw.
 - **Other scripts**: Cyrillic, Greek, Chinese, Japanese, Korean and more, drawn
   with the fonts installed on your system (fontconfig on Linux).
+  Emoji are in color if a color emoji font is installed (on Debian and Ubuntu:
+  `fonts-noto-color-emoji`; Windows has one).
 - **File tree** for the open folder.
 - **Themes**: dark and light included, or write your own.
 - **Windows and Linux**, x86_64 and ARM64, X11 and Wayland.

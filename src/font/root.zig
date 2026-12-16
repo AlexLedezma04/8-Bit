@@ -3,6 +3,7 @@
 
 pub const atlas = @import("atlas.zig");
 pub const cache = @import("cache.zig");
+pub const emoji = @import("emoji.zig");
 pub const fallback = @import("fallback.zig");
 pub const fonts = @import("fonts.zig");
 pub const truetype = @import("truetype.zig");

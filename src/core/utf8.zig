@@ -65,6 +65,12 @@ pub fn columns(cp: u21) u2 {
     return @max(width(cp), 1);
 }
 
+/// Shown as a color picture when the system has one: the wide symbols and
+/// the emoji.
+pub fn isEmoji(cp: u21) bool {
+    return (cp >= 0x1F000 or (cp >= 0x2300 and cp <= 0x2BFF)) and width(cp) == 2;
+}
+
 const Range = struct { u21, u21 };
 
 fn inRanges(cp: u21, ranges: []const Range) bool {

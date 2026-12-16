@@ -5,6 +5,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const fs = @import("../platform/fs.zig");
 const Face = @import("truetype.zig").Face;
+const Emoji = @import("emoji.zig").Emoji;
 
 const allocator = std.heap.c_allocator;
 
@@ -23,6 +24,28 @@ pub fn find(cp: u21) ?*const Face {
     } else if (builtin.os.tag == .windows) windows(cp) else fontconfig(cp);
     known.put(allocator, cp, face) catch {};
     return face;
+}
+
+/// The system's color emoji font, if it has `cp`.
+pub fn emoji(cp: u21) ?*const Emoji {
+    if (!emoji_tried) {
+        emoji_tried = true;
+        emoji_font = if (builtin.os.tag == .windows) readEmoji("C:\\Windows\\Fonts\\seguiemj.ttf") else fontconfigEmoji();
+    }
+    const font = if (emoji_font) |*found| found else return null;
+    return if (font.glyphOf(cp) != 0) font else null;
+}
+
+var emoji_font: ?Emoji = null;
+var emoji_tried = false;
+
+fn readEmoji(path: []const u8) ?Emoji {
+    const io = std.Io.Threaded.global_single_threaded.io();
+    const bytes = fs.read(io, allocator, path) catch return null;
+    return Emoji.init(bytes) orelse {
+        allocator.free(bytes);
+        return null;
+    };
 }
 
 /// Reads font `index` of the file, if it has `cp`.
@@ -87,6 +110,21 @@ const Fontconfig = struct {
 
 /// Asks for the best monospace outline font that has `cp`.
 fn fontconfig(cp: u21) ?*const Face {
+    var index: c_int = 0;
+    var buffer: [std.fs.max_path_bytes]u8 = undefined;
+    const path = match("monospace", cp, "outline", &buffer, &index) orelse return null;
+    // The high half picks a style of a variable font.
+    return load(path, index & 0xffff, cp);
+}
+
+fn fontconfigEmoji() ?Emoji {
+    var index: c_int = 0;
+    var buffer: [std.fs.max_path_bytes]u8 = undefined;
+    return readEmoji(match("emoji", 0x1F600, "color", &buffer, &index) orelse return null);
+}
+
+/// The file fontconfig picks for a family with `cp` and the property `want`.
+fn match(family: [*:0]const u8, cp: u21, want: [*:0]const u8, buffer: []u8, index: *c_int) ?[]const u8 {
     const fc = Fontconfig.get() orelse return null;
     const pattern = fc.FcPatternCreate() orelse return null;
     defer fc.FcPatternDestroy(pattern);
@@ -94,19 +132,21 @@ fn fontconfig(cp: u21) ?*const Face {
     defer fc.FcCharSetDestroy(chars);
     _ = fc.FcCharSetAddChar(chars, cp);
     _ = fc.FcPatternAddCharSet(pattern, "charset", chars);
-    _ = fc.FcPatternAddString(pattern, "family", "monospace");
-    _ = fc.FcPatternAddBool(pattern, "outline", 1);
+    _ = fc.FcPatternAddString(pattern, "family", family);
+    _ = fc.FcPatternAddBool(pattern, want, 1);
     _ = fc.FcConfigSubstitute(null, pattern, 0);
     fc.FcDefaultSubstitute(pattern);
     var result: c_int = 0;
-    const match = fc.FcFontMatch(null, pattern, &result) orelse return null;
-    defer fc.FcPatternDestroy(match);
+    const found = fc.FcFontMatch(null, pattern, &result) orelse return null;
+    defer fc.FcPatternDestroy(found);
     var file: [*:0]const u8 = undefined;
-    var index: c_int = 0;
-    if (fc.FcPatternGetString(match, "file", 0, &file) != 0) return null;
-    _ = fc.FcPatternGetInteger(match, "index", 0, &index);
-    // The high half picks a style of a variable font.
-    return load(std.mem.span(file), index & 0xffff, cp);
+    if (fc.FcPatternGetString(found, "file", 0, &file) != 0) return null;
+    _ = fc.FcPatternGetInteger(found, "index", 0, index);
+    // The string lives only as long as the match.
+    const path = std.mem.span(file);
+    if (path.len > buffer.len) return null;
+    @memcpy(buffer[0..path.len], path);
+    return buffer[0..path.len];
 }
 
 const testing = std.testing;

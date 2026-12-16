@@ -8,7 +8,7 @@ const fonts = @import("../font/fonts.zig");
 const Atlas = @import("../font/atlas.zig").Atlas;
 const Glyph = @import("../font/atlas.zig").Glyph;
 const Cache = @import("../font/cache.zig").Cache;
-const Face = @import("../font/truetype.zig").Face;
+const Image = @import("png.zig").Image;
 const png = @import("png.zig");
 const canvas_zig = @import("../ui/canvas.zig");
 const Canvas = canvas_zig.Canvas;
@@ -110,16 +110,19 @@ pub const Renderer = struct {
         while (pen.next()) |placed| {
             var texture = self.font;
             var glyph = self.atlas.glyph(font, placed.cp);
-            if (placed.system) |face| {
+            var color = tint;
+            if (placed.system != null or placed.emoji != null) {
                 // Drawn into a full cache, so what waits for it goes first.
                 if (self.cache.get(placed.cp, font) == null and self.cache.full()) {
                     self.drawQuads(source, quads[0..count]);
                     count = 0;
                     self.cache.reset(self.zoom);
                 }
-                if (self.systemGlyph(face, placed.cp, font)) |found| {
-                    glyph = found;
+                if (self.cached(placed, font)) |found| {
+                    glyph = found.glyph;
                     texture = self.system.?;
+                    // A color picture is only faded, not tinted.
+                    if (found.color) color = .{ .r = 1, .g = 1, .b = 1, .a = tint.a };
                 } else |_| {}
             }
             if (glyph.w == 0) continue;
@@ -138,7 +141,7 @@ pub const Renderer = struct {
             const gy: f32 = @floatFromInt(glyph.y);
             for (&quads[count], quad_corners) |*vertex, corner| vertex.* = .{
                 .position = .{ .x = left + corner.x * w, .y = top + corner.y * h },
-                .color = tint,
+                .color = color,
                 .tex_coord = .{ .x = (gx + corner.x * w) / source_w, .y = (gy + corner.y * h) / source_h },
             };
             count += 1;
@@ -146,24 +149,28 @@ pub const Renderer = struct {
         self.drawQuads(source, quads[0..count]);
     }
 
-    /// The glyph of a system font in the cache, drawn and uploaded if new.
-    fn systemGlyph(self: *Renderer, face: *const Face, cp: u21, font: Font) !Glyph {
+    /// The glyph of a system font or emoji in the cache, drawn and uploaded
+    /// if new.
+    fn cached(self: *Renderer, placed: fonts.Pen.Placed, font: Font) !Cache.Entry {
         if (self.system == null) {
             const blank = try allocator.alloc(u8, Cache.size * Cache.size * 4);
             defer allocator.free(blank);
             @memset(blank, 0);
             self.system = try createTexture(self.handle, Cache.size, Cache.size, blank, c.SDL_SCALEMODE_NEAREST);
         }
-        if (self.cache.get(cp, font)) |glyph| return glyph;
-        const glyph = try self.cache.add(allocator, face, cp, font);
-        const len = @as(usize, glyph.w) * glyph.h;
-        if (len == 0) return glyph;
-        const pixels = try allocator.alloc(u8, len * 4);
-        defer allocator.free(pixels);
-        for (self.cache.coverage[0..len], 0..) |alpha, i| pixels[i * 4 ..][0..4].* = .{ 0xFF, 0xFF, 0xFF, alpha };
+        if (self.cache.get(placed.cp, font)) |entry| return entry;
+        const glyph = if (placed.emoji) |emoji| blk: {
+            // A picture that cannot be read leaves an empty slot.
+            const image = (emoji.render(allocator, placed.cp, self.cache.emojiSize()) catch null) orelse
+                Image{ .width = 0, .height = 0, .pixels = &.{} };
+            defer image.deinit(allocator);
+            break :blk try self.cache.addColor(allocator, image, placed.cp, font);
+        } else try self.cache.add(allocator, placed.system.?, placed.cp, font);
+        const entry = self.cache.get(placed.cp, font).?;
+        if (glyph.w == 0 or glyph.h == 0) return entry;
         const area: c.SDL_Rect = .{ .x = glyph.x, .y = glyph.y, .w = glyph.w, .h = glyph.h };
-        if (!c.SDL_UpdateTexture(self.system.?, &area, pixels.ptr, @as(c_int, glyph.w) * 4)) return sdlError("SDL_UpdateTexture");
-        return glyph;
+        if (!c.SDL_UpdateTexture(self.system.?, &area, &self.cache.pixels, @as(c_int, glyph.w) * 4)) return sdlError("SDL_UpdateTexture");
+        return entry;
     }
 
     fn drawQuads(self: *Renderer, texture: *c.SDL_Texture, quads: []const [4]c.SDL_Vertex) void {
