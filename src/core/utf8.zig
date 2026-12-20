@@ -71,6 +71,9 @@ pub fn isEmoji(cp: u21) bool {
     return (cp >= 0x1F000 or (cp >= 0x2300 and cp <= 0x2BFF)) and width(cp) == 2;
 }
 
+/// Bytes enough for any emoji of several characters.
+pub const max_cluster = 64;
+
 /// Bytes of the character at the start of `text`, with the ones that make
 /// one emoji of it: a variation selector, a skin tone, joined emoji, the
 /// second letter of a flag. `text` must not be empty.
@@ -85,12 +88,37 @@ pub fn cluster(text: []const u8) usize {
     return len;
 }
 
+/// Where the last cluster of `text` starts: `text` ends at a cluster's
+/// end, and `text.len` when it is empty.
+pub fn prevCluster(text: []const u8) usize {
+    if (text.len == 0) return 0;
+    // An ASCII character starts a cluster: walk forward from the last one.
+    var start = text.len;
+    while (start > 0 and text[start - 1] >= 0x80) start -= 1;
+    start -|= 1;
+    // Past the start of a character cut off by the front of `text`.
+    while (start < text.len - 1 and text[start] & 0xC0 == 0x80) start += 1;
+    while (true) {
+        const len = cluster(text[start..]);
+        if (start + len >= text.len) return start;
+        start += len;
+    }
+}
+
+/// `cp` can start an emoji that other characters join.
+fn startsEmoji(cp: u21) bool {
+    return switch (cp) {
+        0xA9, 0xAE, 0x3030, 0x303D, 0x3297, 0x3299 => true,
+        0x2000...0x2BFF => true,
+        else => cp >= 0x1F000,
+    };
+}
+
 /// `cp` is part of the emoji that `sequence` started.
 pub fn extends(sequence: []const u8, cp: u21) bool {
     const first = decode(sequence).cp;
     const last = decode(sequence[prev(sequence, sequence.len)..]).cp;
-    const emoji = isEmoji(first) or first >= 0x1F000 or first >= 0x2000 and first < 0x2C00 or first == 0xA9 or first == 0xAE or
-        first == 0x3030 or first == 0x303D or first == 0x3297 or first == 0x3299;
+    const emoji = startsEmoji(first);
     return switch (cp) {
         0xFE0F => emoji or first < 0x80 and std.ascii.isDigit(@intCast(first)) or first == '#' or first == '*',
         0x20E3 => first < 0x80,
@@ -153,6 +181,15 @@ test "a sequence that is one emoji is one cluster" {
     for ([_][]const u8{ "ab", "\u{E9}\u{E9}", "\u{4E2D}\u{6587}", "\u{1F600}\u{1F600}", "a\u{200D}" }) |two| {
         try testing.expect(cluster(two) < two.len);
     }
+}
+
+test "the last cluster of a text starts after the ones before it" {
+    try testing.expectEqual(@as(usize, 0), prevCluster(""));
+    try testing.expectEqual(@as(usize, 1), prevCluster("ab"));
+    try testing.expectEqual(@as(usize, 1), prevCluster("a\u{1F468}\u{200D}\u{1F469}"));
+    try testing.expectEqual(@as(usize, 8), prevCluster("\u{1F1F2}\u{1F1FD}\u{1F1F2}\u{1F1FD}"));
+    // The front cuts a character: its last bytes are skipped.
+    try testing.expectEqual(@as(usize, 2), prevCluster("\x81\x82\u{E9}"));
 }
 
 test "decode ASCII, 2-, 3- and 4-byte characters" {

@@ -37,6 +37,11 @@ pub const Cell = struct {
     /// The char of the right half of a wide character.
     pub const spacer: u21 = 0;
 
+    /// Shows nothing: a space, or the right half of a wide character.
+    pub fn blank(self: Cell) bool {
+        return self.char == spacer or self.char == ' ';
+    }
+
     /// From here up, `char` is not a character but an emoji of several:
     /// an index of `Grid.clusters`.
     const first_cluster: u21 = 0x110000;
@@ -205,8 +210,8 @@ pub const Grid = struct {
         if (x == 0) return false;
         var buffer: [4]u8 = undefined;
         const before = self.text(row[x - 1], &buffer);
-        if (before.len == 0 or before.len > 60 or !utf8.extends(before, char)) return false;
-        var joined: [64]u8 = undefined;
+        var joined: [utf8.max_cluster]u8 = undefined;
+        if (before.len == 0 or before.len + 4 > joined.len or !utf8.extends(before, char)) return false;
         @memcpy(joined[0..before.len], before);
         const len = before.len + (std.unicode.utf8Encode(char, joined[before.len..]) catch return false);
         const id = self.clusters.getIndex(joined[0..len]) orelse blk: {

@@ -111,7 +111,7 @@ pub const Renderer = struct {
             var texture = self.font;
             var glyph = self.atlas.glyph(font, placed.cp);
             var color = tint;
-            if (placed.system != null or placed.emoji != null) {
+            if (placed.source != .builtin) {
                 // Drawn into a full cache, so what waits for it goes first.
                 if (self.cache.get(placed.key, font) == null and self.cache.full()) {
                     self.drawQuads(source, quads[0..count]);
@@ -159,13 +159,17 @@ pub const Renderer = struct {
             self.system = try createTexture(self.handle, Cache.size, Cache.size, blank, c.SDL_SCALEMODE_NEAREST);
         }
         if (self.cache.get(placed.key, font)) |entry| return entry;
-        const glyph = if (placed.emoji) |emoji| blk: {
-            // A picture that cannot be read leaves an empty slot.
-            const image = (emoji.render(allocator, placed.sequence, self.cache.emojiSize()) catch null) orelse
-                Image{ .width = 0, .height = 0, .pixels = &.{} };
-            defer image.deinit(allocator);
-            break :blk try self.cache.addColor(allocator, image, placed.key, font);
-        } else try self.cache.add(allocator, placed.system.?, placed.cp, font);
+        const glyph = switch (placed.source) {
+            .builtin => unreachable,
+            .system => |face| try self.cache.add(allocator, face, placed.cp, font),
+            .emoji => |emoji| blk: {
+                // A picture that cannot be read leaves an empty slot.
+                const image = (emoji.render(allocator, placed.sequence, self.cache.emojiSize()) catch null) orelse
+                    Image{ .width = 0, .height = 0, .pixels = &.{} };
+                defer image.deinit(allocator);
+                break :blk try self.cache.addColor(allocator, image, placed.key, font);
+            },
+        };
         const entry = self.cache.get(placed.key, font).?;
         if (glyph.w == 0 or glyph.h == 0) return entry;
         const area: c.SDL_Rect = .{ .x = glyph.x, .y = glyph.y, .w = glyph.w, .h = glyph.h };

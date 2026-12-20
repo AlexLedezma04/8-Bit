@@ -60,10 +60,12 @@ pub const Pen = struct {
     x: f32 = 0,
     scale: f32,
 
-    /// `system` is the font of a character the built-in ones lack.
-    /// An emoji with a color picture has `emoji` instead.
+    /// Where the glyph comes from: the built-in fonts, a system font for a
+    /// character they lack, or a color picture of an emoji.
+    pub const Source = union(enum) { builtin, system: *const Face, emoji: *const Emoji };
+
     /// `sequence` is its bytes, and `key` tells it from any other.
-    pub const Placed = struct { cp: u21, x: f32, system: ?*const Face, emoji: ?*const Emoji, sequence: []const u8, key: u64 };
+    pub const Placed = struct { cp: u21, x: f32, source: Source, sequence: []const u8, key: u64 };
 
     pub fn init(kind: Kind, zoom: u8, text: []const u8) Pen {
         return .{ .kind = kind, .zoom = zoom, .text = text, .scale = scale(kind, zoom) };
@@ -75,21 +77,28 @@ pub const Pen = struct {
         const sequence = self.text[0..utf8.cluster(self.text)];
         self.text = self.text[sequence.len..];
         const joined = sequence.len > char.len;
-        const emoji = if (joined or utf8.isEmoji(char.cp)) fallback.emoji(char.cp) else null;
         const key: u64 = if (joined) std.hash.Wyhash.hash(0, sequence) | 1 << 63 else char.cp;
-        const system = if (emoji != null or atlas.has(char.cp)) null else fallback.find(char.cp);
-        const placed: Placed = .{ .cp = char.cp, .x = @round(self.x), .system = system, .emoji = emoji, .sequence = sequence, .key = key };
+        const placed: Placed = .{ .cp = char.cp, .x = @round(self.x), .source = sourceOf(char.cp, joined), .sequence = sequence, .key = key };
         self.x += switch (self.kind) {
             .code => @floatFromInt(@as(u32, utf8.clusterColumns(sequence)) * cell_width * self.zoom),
-            .ui => if (emoji != null) @floatFromInt(2 * cell_width * @as(u32, self.zoom)) else blk: {
-                const font = system orelse face(.ui);
-                const s = if (system) |other| fallbackScale(other, .ui, self.zoom, char.cp) else self.scale;
-                break :blk font.advance(font.glyphOf(char.cp)) * s;
+            .ui => switch (placed.source) {
+                .builtin => face(.ui).advance(face(.ui).glyphOf(char.cp)) * self.scale,
+                .system => |font| font.advance(font.glyphOf(char.cp)) * fallbackScale(font, .ui, self.zoom, char.cp),
+                .emoji => @floatFromInt(2 * cell_width * @as(u32, self.zoom)),
             },
         };
         return placed;
     }
 };
+
+/// Which font draws `cp`; `joined`: it starts an emoji of several characters.
+fn sourceOf(cp: u21, joined: bool) Pen.Source {
+    if (joined or utf8.isEmoji(cp)) {
+        if (fallback.emoji(cp)) |emoji| return .{ .emoji = emoji };
+    }
+    if (atlas.has(cp)) return .builtin;
+    return if (fallback.find(cp)) |font| .{ .system = font } else .builtin;
+}
 
 /// Width of a line in pixels.
 pub fn width(kind: Kind, text: []const u8, zoom: u8) f32 {

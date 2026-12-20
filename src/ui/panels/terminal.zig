@@ -330,27 +330,26 @@ const Painter = struct {
             const colors = self.colorsOf(cells[start], self.isSelected(index, start));
             var end = start;
             var len: usize = 0;
-            // Cells that the text before them already covers.
-            var covered: usize = 0;
+            // The cell is blank and the wide text before it covers it.
+            var covered = false;
             while (end < cells.len) : (end += 1) {
                 if (!std.meta.eql(self.colorsOf(cells[end], self.isSelected(index, end)), colors)) break;
-                const blank = cells[end].char == Cell.spacer or cells[end].char == ' ';
-                if (covered > 0 and blank) {
-                    covered -= 1;
+                if (covered and cells[end].blank()) {
+                    covered = false;
                     continue;
                 }
                 var bytes: [4]u8 = undefined;
                 var part = grid.text(cells[end], &bytes);
                 // An emoji is drawn two cells wide, if the second is free.
                 var wide = utf8.clusterColumns(part) == 2;
-                if (wide and end + 1 < cells.len and cells[end + 1].char != Cell.spacer and cells[end + 1].char != ' ') {
+                if (wide and end + 1 < cells.len and !cells[end + 1].blank()) {
                     part = part[0..utf8.decode(part).len];
                     wide = false;
                 }
                 if (len + part.len > buffer.len) break;
                 @memcpy(buffer[len..][0..part.len], part);
                 len += part.len;
-                covered = @intFromBool(wide);
+                covered = wide;
             }
             const rect = self.cellRect(start, row, end - start);
             if (!std.meta.eql(colors.bg, self.look.theme.background)) self.canvas.fillRect(rect, colors.bg);
@@ -372,8 +371,8 @@ const Painter = struct {
         const cell = grid.lines[at.y][at.x];
         var bytes: [4]u8 = undefined;
         const text = grid.text(cell, &bytes);
-        const rect = self.cellRect(at.x, at.y, utf8.columns(utf8.decode(text).cp));
+        const rect = self.cellRect(at.x, at.y, utf8.clusterColumns(text));
         self.canvas.fillRect(rect, self.look.theme.cursor);
-        if (cell.char != ' ' and cell.char != Cell.spacer) self.canvas.drawText(rect.x, rect.y, text, self.look.theme.background);
+        if (!cell.blank()) self.canvas.drawText(rect.x, rect.y, text, self.look.theme.background);
     }
 };

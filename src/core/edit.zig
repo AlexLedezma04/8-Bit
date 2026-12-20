@@ -47,16 +47,17 @@ pub const CellIterator = struct {
     pub fn next(self: *CellIterator) ?Cell {
         if (self.pos >= self.end) return null;
         const tab_width = self.doc.tab_width;
-        const char = self.doc.buffer.charAt(self.pos);
-        const len = self.doc.clusterLen(self.pos);
+        var window: [utf8.max_cluster]u8 = undefined;
+        const cluster = self.doc.clusterAt(self.pos, &window);
+        const char = utf8.decode(cluster);
         const cell: Cell = .{
             .pos = self.pos,
             .column = self.column,
-            .width = if (char.cp == '\t') tab_width - self.column % tab_width else if (len > char.len) 2 else utf8.columns(char.cp),
-            .len = len,
+            .width = if (char.cp == '\t') tab_width - self.column % tab_width else utf8.clusterColumns(cluster),
+            .len = cluster.len,
             .char = char,
         };
-        self.pos += len;
+        self.pos += cluster.len;
         self.column += cell.width;
         return cell;
     }
@@ -290,39 +291,25 @@ pub const Document = struct {
         };
     }
 
-    /// Longer than any emoji.
-    const cluster_window = 64;
-
-    /// Bytes of the character or emoji at `pos`.
-    fn clusterLen(self: *const Document, pos: usize) usize {
-        var window: [cluster_window]u8 = undefined;
-        const text = self.buffer.copy(pos, &window);
-        return if (text.len == 0) 0 else utf8.cluster(text);
+    /// The character or emoji at `pos`, copied into `window`.
+    fn clusterAt(self: *const Document, pos: usize, window: *[utf8.max_cluster]u8) []const u8 {
+        const text = self.buffer.copy(pos, window);
+        return text[0..if (text.len == 0) 0 else utf8.cluster(text)];
     }
 
     /// Character boundary after `pos`. CRLF and an emoji are one character.
     fn next(self: *const Document, pos: usize) usize {
         var window: [2]u8 = undefined;
         if (std.mem.eql(u8, self.buffer.copy(pos, &window), "\r\n")) return pos + 2;
-        return pos + self.clusterLen(pos);
+        var cluster: [utf8.max_cluster]u8 = undefined;
+        return pos + self.clusterAt(pos, &cluster).len;
     }
 
     fn prev(self: *const Document, pos: usize) usize {
-        var window: [cluster_window]u8 = undefined;
+        var window: [utf8.max_cluster]u8 = undefined;
         const text = self.buffer.copy(pos -| window.len, window[0..@min(window.len, pos)]);
         if (std.mem.endsWith(u8, text, "\r\n")) return pos - 2;
-        if (text.len == 0) return pos;
-        // Walk forward from the last ASCII character before the end, which
-        // surely starts a cluster.
-        var start = text.len;
-        while (start > 0 and text[start - 1] >= 0x80) start -= 1;
-        start -|= 1;
-        while (start < text.len - 1 and text[start] & 0xC0 == 0x80) start += 1;
-        while (true) {
-            const len = utf8.cluster(text[start..]);
-            if (start + len >= text.len) return pos - (text.len - start);
-            start += len;
-        }
+        return pos - (text.len - utf8.prevCluster(text));
     }
 
     fn isWordAt(self: *const Document, pos: usize) bool {
