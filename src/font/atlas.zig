@@ -47,9 +47,10 @@ const count = blk: {
     break :blk total;
 };
 
-/// The built-in fonts draw `cp`; else a system font has to.
-pub fn has(cp: u21) bool {
-    return slot(cp) != 0;
+/// The built-in font of `kind` draws `cp`; else a system font has to.
+pub fn has(kind: Kind, cp: u21) bool {
+    const index = slot(cp);
+    return index != 0 and Atlas.glyphAt(kind, index) != 0;
 }
 
 /// Slot of a character; 0 is the box.
@@ -169,6 +170,15 @@ test "symbols of terminal programs have a glyph, or a look-alike's" {
         try testing.expect(!std.meta.eql(box, atlas.glyph(.code, pair[1])));
         try testing.expectEqual(atlas.glyph(.code, pair[1]), atlas.glyph(.code, pair[0]));
     }
+}
+
+test "a character in the ranges that a font lacks is not its own" {
+    try testing.expect(has(.code, 'A') and has(.ui, 'A'));
+    // A look-alike counts: its glyph is drawn.
+    try testing.expect(has(.code, '\u{23FA}'));
+    // The dagger is in the ranges, but the code font has none.
+    try testing.expect(!has(.code, '\u{2020}'));
+    try testing.expect(!has(.code, 0x1F600));
 }
 
 test "glyphs sit in the row and grow with the zoom" {

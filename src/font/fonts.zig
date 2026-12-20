@@ -78,7 +78,7 @@ pub const Pen = struct {
         self.text = self.text[sequence.len..];
         const joined = sequence.len > char.len;
         const key: u64 = if (joined) std.hash.Wyhash.hash(0, sequence) | 1 << 63 else char.cp;
-        const placed: Placed = .{ .cp = char.cp, .x = @round(self.x), .source = sourceOf(char.cp, joined), .sequence = sequence, .key = key };
+        const placed: Placed = .{ .cp = char.cp, .x = @round(self.x), .source = sourceOf(self.kind, char.cp, joined), .sequence = sequence, .key = key };
         self.x += switch (self.kind) {
             .code => @floatFromInt(@as(u32, utf8.clusterColumns(sequence)) * cell_width * self.zoom),
             .ui => switch (placed.source) {
@@ -91,12 +91,13 @@ pub const Pen = struct {
     }
 };
 
-/// Which font draws `cp`; `joined`: it starts an emoji of several characters.
-fn sourceOf(cp: u21, joined: bool) Pen.Source {
+/// Which font draws `cp` in `kind` text; `joined`: it starts an emoji of
+/// several characters.
+fn sourceOf(kind: Kind, cp: u21, joined: bool) Pen.Source {
     if (joined or utf8.isEmoji(cp)) {
         if (fallback.emoji(cp)) |emoji| return .{ .emoji = emoji };
     }
-    if (atlas.has(cp)) return .builtin;
+    if (atlas.has(kind, cp)) return .builtin;
     return if (fallback.find(cp)) |font| .{ .system = font } else .builtin;
 }
 
@@ -135,3 +136,4 @@ test "a missing character is glyph 0, the box" {
     try testing.expectEqual(@as(u32, 0), face(.ui).glyphOf(0x1F600));
     try testing.expect(face(.code).glyphOf(0x2502) != 0);
 }
+
