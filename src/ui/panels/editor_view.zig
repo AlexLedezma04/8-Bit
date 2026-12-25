@@ -40,6 +40,69 @@ const Ink = struct {
     }
 };
 
+/// Where the parts of a pane are, for the tab it shows.
+const PaneLayout = struct {
+    tab: *Tab,
+    /// The tab bar, and all below it.
+    bar: Rect,
+    body: Rect,
+    /// The gutter and the text, left of the minimap and the scrollbar.
+    text: TextLayout,
+    /// The text at HEAD, left of the text of a tab that compares.
+    before: ?Rect = null,
+
+    fn init(placed: layout.Placed, metrics: Metrics, line_numbers: bool) PaneLayout {
+        const tab = placed.node.pane().tab();
+        const bar, const body = placed.rect.splitTop(metrics.bar());
+        var area = body;
+        area.w = @max(0, area.w - Scrollbar.width(metrics) - Minimap.width(metrics));
+        area.h = @max(0, area.h - Scrollbar.width(metrics));
+        var before: ?Rect = null;
+        if (tab.compare) {
+            const half = @floor(area.w / 2);
+            before = .{ .x = area.x, .y = area.y, .w = half - 1, .h = area.h };
+            area.x += half;
+            area.w -= half;
+        }
+        const lines = if (line_numbers) tab.file.doc.buffer.lineCount() else null;
+        return .{
+            .tab = tab,
+            .bar = bar,
+            .body = body,
+            .text = .init(area, metrics, lines, decoration.gutterTextWidth(tab.decorations.items)),
+            .before = before,
+        };
+    }
+
+    /// Lines at the right, columns of the widest line on screen below the
+    /// text. Without wrap only.
+    fn scrollbars(self: PaneLayout) [2]Scrollbar {
+        const text = self.text.text;
+        const view = &self.tab.view;
+        const doc = &self.tab.file.doc;
+        const lines = doc.buffer.lineCount();
+        var widest: usize = 0;
+        for (view.top.line..@min(lines, view.top.line + view.rows)) |line| widest = @max(widest, doc.columnOf(doc.buffer.lineEnd(line)));
+        const right = Scrollbar.rightOf(self.body, self.text.metrics);
+        return .{
+            .{ .track = .{ .x = right.x, .y = right.y, .w = right.w, .h = text.h }, .first = view.top.line, .last = lines - 1, .shown = view.rows },
+            .{
+                .track = .{ .x = text.x, .y = text.y + text.h, .w = text.w, .h = right.w },
+                .axis = .horizontal,
+                .first = view.left,
+                .last = if (view.wrap) 0 else @max((widest + 1) -| view.cols, view.left),
+                .shown = view.cols,
+            },
+        };
+    }
+
+    fn minimap(self: PaneLayout) Minimap {
+        const text = self.text.text;
+        const metrics = self.text.metrics;
+        return .init(.{ .x = text.x + text.w, .y = text.y, .w = Minimap.width(metrics), .h = text.h }, metrics, self.tab.file.doc.buffer.lineCount());
+    }
+};
+
 pub const EditorView = struct {
     editor: *Editor,
     menu: *menu_zig.Menu,
@@ -69,61 +132,8 @@ pub const EditorView = struct {
         layout.placePanes(self.editor.allocator, self.editor.root, rect, &self.placed, &self.splitters) catch {};
     }
 
-    /// Where a pane's text goes, gutter and all: inside the minimap and the
-    /// scrollbars.
-    fn textArea(rect: Rect, metrics: Metrics) Rect {
-        var area = rect.splitTop(metrics.bar())[1];
-        area.w = @max(0, area.w - Scrollbar.width(metrics) - Minimap.width(metrics));
-        area.h = @max(0, area.h - Scrollbar.width(metrics));
-        return area;
-    }
-
-    /// The text layout of a pane, for the tab it shows: the right half of
-    /// the text area beside the text at HEAD.
-    fn textLayout(self: *const EditorView, rect: Rect, metrics: Metrics, tab: *const Tab) TextLayout {
-        const lines: ?usize = if (self.editor.settings.line_numbers) tab.file.doc.buffer.lineCount() else null;
-        var area = textArea(rect, metrics);
-        if (tab.compare) {
-            const half = @floor(area.w / 2);
-            area.x += half;
-            area.w -= half;
-        }
-        return .init(area, metrics, lines, decoration.gutterTextWidth(tab.decorations.items));
-    }
-
-    /// The text at HEAD, left of the text of a tab that compares.
-    fn beforeRect(self: *const EditorView, rect: Rect, metrics: Metrics, tab: *const Tab) ?Rect {
-        if (!tab.compare) return null;
-        const area = textArea(rect, metrics);
-        const text = self.textLayout(rect, metrics, tab);
-        return .{ .x = area.x, .y = area.y, .w = text.gutter.x - area.x - 1, .h = text.text.h };
-    }
-
-    /// The scrollbars of a pane: lines at the right, columns of the widest
-    /// line on screen below the text. Without wrap only.
-    fn scrollbars(self: *const EditorView, rect: Rect, metrics: Metrics, tab: *const Tab) [2]Scrollbar {
-        const text = self.textLayout(rect, metrics, tab).text;
-        const view = &tab.view;
-        const doc = &tab.file.doc;
-        const lines = doc.buffer.lineCount();
-        var widest: usize = 0;
-        for (view.top.line..@min(lines, view.top.line + view.rows)) |line| widest = @max(widest, doc.columnOf(doc.buffer.lineEnd(line)));
-        const right = Scrollbar.rightOf(rect.splitTop(metrics.bar())[1], metrics);
-        return .{
-            .{ .track = .{ .x = right.x, .y = right.y, .w = right.w, .h = text.h }, .first = view.top.line, .last = lines - 1, .shown = view.rows },
-            .{
-                .track = .{ .x = text.x, .y = text.y + text.h, .w = text.w, .h = right.w },
-                .axis = .horizontal,
-                .first = view.left,
-                .last = if (view.wrap) 0 else @max((widest + 1) -| view.cols, view.left),
-                .shown = view.cols,
-            },
-        };
-    }
-
-    fn minimap(self: *const EditorView, rect: Rect, metrics: Metrics, tab: *const Tab) Minimap {
-        const text = self.textLayout(rect, metrics, tab).text;
-        return .init(.{ .x = text.x + text.w, .y = text.y, .w = Minimap.width(metrics), .h = text.h }, metrics, tab.file.doc.buffer.lineCount());
+    fn layoutOf(self: *const EditorView, item: layout.Placed, metrics: Metrics) PaneLayout {
+        return .init(item, metrics, self.editor.settings.line_numbers);
     }
 
     /// Centers the line under the mouse.
@@ -150,17 +160,17 @@ pub const EditorView = struct {
         for (self.placed.items) |item| {
             const pane = item.node.pane();
             const active = item.node == self.editor.pane;
-            tabs.draw(canvas, look, item.rect.splitTop(look.metrics.bar())[0], .files, self.tabItems(pane), pane.active, focused and active);
-            const tab = pane.tab();
-            const text = self.textLayout(item.rect, look.metrics, tab);
+            const parts = self.layoutOf(item, look.metrics);
+            const tab = parts.tab;
+            const text = &parts.text;
+            tabs.draw(canvas, look, parts.bar, .files, self.tabItems(pane), pane.active, focused and active);
             tab.view.setSize(&tab.file.doc, self.editor.cursorOf(tab).pos, text.cols, text.rows);
             canvas.setClip(.{ .x = text.gutter.x, .y = text.gutter.y, .w = text.gutter.w + text.text.w, .h = text.text.h });
-            const before = self.beforeRect(item.rect, look.metrics, tab);
-            drawTab(canvas, look, self.editor, tab, &text, before, focused and active, &self.spans);
+            drawTab(canvas, look, self.editor, tab, text, parts.before, focused and active, &self.spans);
             canvas.setClip(null);
-            if (before) |left| canvas.fillRect(.{ .x = left.x + left.w, .y = left.y, .w = 1, .h = left.h }, look.theme.border);
-            for (self.scrollbars(item.rect, look.metrics, tab)) |bar| bar.draw(canvas, look);
-            self.minimap(item.rect, look.metrics, tab).draw(canvas, look, &tab.file.doc, tab.file.changes(), tab.view.top.line, tab.view.rows);
+            if (parts.before) |left| canvas.fillRect(.{ .x = left.x + left.w, .y = left.y, .w = 1, .h = left.h }, look.theme.border);
+            for (parts.scrollbars()) |bar| bar.draw(canvas, look);
+            parts.minimap().draw(canvas, look, &tab.file.doc, tab.file.changes(), tab.view.top.line, tab.view.rows);
         }
         for (self.splitters.items) |splitter| canvas.fillRect(splitter.line, look.theme.border);
     }
@@ -187,21 +197,22 @@ pub const EditorView = struct {
                 }
                 if (mouse.button == .middle) return .yes;
                 if (item.node != editor.pane) editor.switchTo(item.node, pane.active);
-                for (self.scrollbars(item.rect, metrics, pane.tab())) |bar_| {
-                    if (!bar_.visible() or !bar_.track.contains(mouse.x, mouse.y)) continue;
-                    const at = bar_.along(mouse.x, mouse.y);
-                    self.drag = .{ .scroll = .{ .axis = bar_.axis, .grabbed = bar_.grab(at) } };
-                    scrollTo(pane.tab(), bar_, at, self.drag.scroll.grabbed);
+                const parts = self.layoutOf(item, metrics);
+                for (parts.scrollbars()) |scrollbar| {
+                    if (!scrollbar.visible() or !scrollbar.track.contains(mouse.x, mouse.y)) continue;
+                    const at = scrollbar.along(mouse.x, mouse.y);
+                    self.drag = .{ .scroll = .{ .axis = scrollbar.axis, .grabbed = scrollbar.grab(at) } };
+                    scrollTo(parts.tab, scrollbar, at, self.drag.scroll.grabbed);
                     return .yes;
                 }
-                const map = self.minimap(item.rect, metrics, pane.tab());
+                const map = parts.minimap();
                 if (map.rect.contains(mouse.x, mouse.y)) {
                     self.drag = .minimap;
-                    scrollToMinimap(pane.tab(), map, mouse.y);
+                    scrollToMinimap(parts.tab, map, mouse.y);
                     return .yes;
                 }
-                if (self.beforeRect(item.rect, metrics, pane.tab())) |left| if (left.contains(mouse.x, mouse.y)) return .yes;
-                const cell = self.textLayout(item.rect, metrics, pane.tab()).cellAt(mouse.x, mouse.y);
+                if (parts.before) |left| if (left.contains(mouse.x, mouse.y)) return .yes;
+                const cell = parts.text.cellAt(mouse.x, mouse.y);
                 if (mouse.button == .right) return self.openMenu(cell, mouse.x, mouse.y);
                 editor.mouseDown(cell.x, cell.y, mouse.clicks, mouse.mods.shift);
                 if (cell.x < 0) {
@@ -211,24 +222,25 @@ pub const EditorView = struct {
                 }
                 self.drag = .select;
             },
-            .mouse_move => |mouse| switch (self.drag) {
-                .none => return .no,
-                .split => |split| for (self.splitters.items) |splitter| {
-                    if (splitter.split == split) split.ratio = layout.ratioAt(splitter, mouse.x, mouse.y);
-                },
-                .select => for (self.placed.items) |item| if (item.node == editor.pane) {
-                    const cell = self.textLayout(item.rect, metrics, item.node.pane().tab()).cellAt(mouse.x, mouse.y);
-                    editor.mouseDrag(cell.x, cell.y);
-                },
-                .scroll => |scroll| for (self.placed.items) |item| if (item.node == editor.pane) {
-                    const tab = item.node.pane().tab();
-                    const bar_ = self.scrollbars(item.rect, metrics, tab)[@backingInt(scroll.axis)];
-                    scrollTo(tab, bar_, bar_.along(mouse.x, mouse.y), scroll.grabbed);
-                },
-                .minimap => for (self.placed.items) |item| if (item.node == editor.pane) {
-                    const tab = item.node.pane().tab();
-                    scrollToMinimap(tab, self.minimap(item.rect, metrics, tab), mouse.y);
-                },
+            .mouse_move => |mouse| {
+                const parts = for (self.placed.items) |item| {
+                    if (item.node == editor.pane) break self.layoutOf(item, metrics);
+                } else return .no;
+                switch (self.drag) {
+                    .none => return .no,
+                    .split => |split| for (self.splitters.items) |splitter| {
+                        if (splitter.split == split) split.ratio = layout.ratioAt(splitter, mouse.x, mouse.y);
+                    },
+                    .select => {
+                        const cell = parts.text.cellAt(mouse.x, mouse.y);
+                        editor.mouseDrag(cell.x, cell.y);
+                    },
+                    .scroll => |scroll| {
+                        const scrollbar = parts.scrollbars()[@backingInt(scroll.axis)];
+                        scrollTo(parts.tab, scrollbar, scrollbar.along(mouse.x, mouse.y), scroll.grabbed);
+                    },
+                    .minimap => scrollToMinimap(parts.tab, parts.minimap(), mouse.y),
+                }
             },
             .mouse_up => {
                 const was = self.drag;
