@@ -68,10 +68,9 @@ pub const Find = struct {
         self.replacement.appendSlice(self.allocator, text) catch {};
     }
 
-    pub fn toggle(self: *Find, comptime option: std.meta.FieldEnum(search.Options)) bool {
+    pub fn toggle(self: *Find, comptime option: std.meta.FieldEnum(search.Options)) void {
         const flag = &@field(self.options, @tagName(option));
         flag.* = !flag.*;
-        return flag.*;
     }
 
     /// Selects the next or previous match, going round at the ends. False
@@ -184,7 +183,7 @@ test "replace the selected match, then the rest; options" {
     try testing.expect(try find.replaceNext(&doc));
     try expectText(&doc.buffer, "bb A a");
     try testing.expectEqual(Range{ .start = 3, .end = 4 }, doc.cursor.selection());
-    try testing.expect(find.toggle(.match_case));
+    find.toggle(.match_case);
     try testing.expect(try find.replaceNext(&doc));
     try expectText(&doc.buffer, "bb A a");
     try testing.expectEqual(@as(usize, 1), try find.replaceAll(&doc));

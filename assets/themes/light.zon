@@ -13,6 +13,7 @@
 
     .status_bar = 0xf7f8fa,
     .status_bar_text = 0x6c707e,
+    .status_bar_error = 0xc4302b,
 
     .panel = 0xf7f8fa,
     .tab_text = 0x6c707e,

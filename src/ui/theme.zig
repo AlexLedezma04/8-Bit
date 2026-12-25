@@ -36,6 +36,7 @@ pub const Theme = struct {
 
     status_bar: Color,
     status_bar_text: Color,
+    status_bar_error: Color,
 
     /// Background of the sidebar, the bottom panel and their tab bars.
     panel: Color,

@@ -96,8 +96,7 @@ test "new, rename and delete from the tree, through the prompt and a question" {
     _ = session.workbench.answer(.delete, .yes);
     try testing.expectEqual(@as(?i96, null), fs.modTime(testing.io, session.path("renamed.txt")));
     for (session.workbench.files.entries.items) |entry| try testing.expect(!std.mem.endsWith(u8, entry.path, "renamed.txt"));
-
-    try testing.expectEqualStrings("Deleted renamed.txt", editor.lastMessage().?);
+    try testing.expectEqual(@as(?[]const u8, null), editor.lastMessage());
 }
 
 test "docks: the sidebar while a folder is open, the terminal, and their edges can be dragged" {

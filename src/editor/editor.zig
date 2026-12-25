@@ -92,6 +92,8 @@ pub const Mailbox = @import("../platform/mailbox.zig").Mailbox(Posted);
 pub const Status = struct {
     /// Empty outside a repository.
     branch: []const u8,
+    /// What went wrong a moment ago.
+    message: ?[]const u8,
     language: []const u8,
     /// The terminal panel is shown.
     terminal: bool,
@@ -162,9 +164,11 @@ pub const Editor = struct {
     recent: std.ArrayList([]u8) = .empty,
     /// Current time. The main loop sets it before it passes on input.
     now_ms: u64 = 0,
-    /// The last message, cut to `max_message` bytes.
+    /// What went wrong last, cut to `max_message` bytes, and when the
+    /// status bar stops showing it.
     message: [max_message]u8 = undefined,
-    message_len: ?usize = null,
+    message_len: usize = 0,
+    message_end_ms: ?u64 = null,
     /// Waits for an answer, or for a file name, before it can go on.
     pending: ?Pending = null,
     clipboard: std.ArrayList(u8) = .empty,
@@ -181,6 +185,7 @@ pub const Editor = struct {
     pub const min_zoom = 1;
     pub const max_zoom = 4;
     const max_message = 160;
+    const message_ms = 10_000;
     const max_recent = 10;
     /// A command in a terminal may have changed files or made a repository.
     const disk_rest_ms = 500;
@@ -281,16 +286,22 @@ pub const Editor = struct {
         self.enter(node, index);
     }
 
-    // Messages, kept for a later notice; nothing shows them now
-
-    /// Every feature reports errors and info through here.
+    /// Every feature says here what went wrong. The status bar shows it for
+    /// a while.
     pub fn notify(self: *Editor, comptime format: []const u8, args: anytype) void {
         const text = std.fmt.bufPrint(&self.message, format, args) catch self.message[0..];
         self.message_len = text.len;
+        self.message_end_ms = self.now_ms + message_ms;
     }
 
+    /// A save or a git command worked: an earlier failure no longer matters.
+    pub fn clearMessage(self: *Editor) void {
+        self.message_end_ms = null;
+    }
+
+    /// The message the status bar shows, if any.
     pub fn lastMessage(self: *const Editor) ?[]const u8 {
-        return self.message[0 .. self.message_len orelse return null];
+        return if (self.message_end_ms == null) null else self.message[0..self.message_len];
     }
 
     // Input that is not a command
@@ -574,7 +585,6 @@ pub const Editor = struct {
         }
         _ = self.show(message);
         self.focus = .editor;
-        self.notify("Ctrl+Enter commits", .{});
     }
 
     /// Commits the open commit message, or opens one to write.
@@ -707,7 +717,7 @@ pub const Editor = struct {
             self.pending = null;
             return null;
         };
-        self.notify("Saved {s}", .{active.name()});
+        self.clearMessage();
         active.preview = false;
         active.tracking.forgetBlame(self.allocator);
         self.git.refresh();
@@ -1076,6 +1086,10 @@ pub const Editor = struct {
     /// True when something on screen changed.
     pub fn tick(self: *Editor) bool {
         var changed = false;
+        if (self.message_end_ms) |at| if (self.now_ms >= at) {
+            self.clearMessage();
+            changed = true;
+        };
         if (self.disk_check_ms) |at| if (self.now_ms >= at) {
             self.disk_check_ms = null;
             self.diskChanged();
@@ -1097,6 +1111,7 @@ pub const Editor = struct {
     /// Milliseconds until the screen must change by itself, if ever.
     pub fn timeLeft(self: *const Editor) ?u64 {
         var left: ?u64 = if (self.disk_check_ms) |at| at -| self.now_ms else null;
+        if (self.message_end_ms) |at| left = @min(at -| self.now_ms, left orelse message_ms);
         for (self.files.items) |item| if (item.tracking.timeLeft(self.now_ms)) |ms| {
             left = @min(ms, left orelse ms);
         };
@@ -1152,7 +1167,6 @@ pub const Editor = struct {
     pub fn toggleBlame(self: *Editor) void {
         if (!self.git.ready()) return self.notify("No git repository", .{});
         self.git.blame = !self.git.blame;
-        self.notify("Blame {s}", .{if (self.git.blame) "on" else "off"});
     }
 
     /// A click in the gutter of the active tab: with blame shown, opens the
@@ -1195,7 +1209,6 @@ pub const Editor = struct {
         for (names, 1..) |theme, after| {
             if (std.mem.eql(u8, theme, self.settings.theme)) next = after % names.len;
         }
-        self.notify("Theme: {s}", .{names[next]});
         var buffer: [std.fs.max_path_bytes]u8 = undefined;
         const path = self.loader.path(&buffer, "settings") orelse {
             self.settings.theme = names[next];
@@ -1213,6 +1226,7 @@ pub const Editor = struct {
     pub fn status(self: *const Editor) Status {
         return .{
             .branch = if (self.git.ready()) self.git.status.branch else "",
+            .message = self.lastMessage(),
             .language = if (self.empty()) "" else if (self.file().highlighter.rules) |rules| rules.grammar.name else plain_text,
             .terminal = self.bottom.shown,
         };
@@ -1240,12 +1254,19 @@ fn testEditor(text: []const u8) !Editor {
     return editor;
 }
 
-test "notify logs a message; a message that is too long is cut" {
+test "notify keeps a message for a while; one that is too long is cut" {
     var editor = try testEditor("");
     defer editor.deinit();
     try testing.expectEqual(@as(?[]const u8, null), editor.lastMessage());
-    editor.notify("Saved {s}", .{"a.txt"});
-    try testing.expectEqualStrings("Saved a.txt", editor.lastMessage().?);
+    editor.notify("Not found: {s}", .{"a.txt"});
+    try testing.expectEqualStrings("Not found: a.txt", editor.lastMessage().?);
+    try testing.expectEqual(@as(?u64, Editor.message_ms), editor.timeLeft());
+    editor.now_ms += Editor.message_ms - 1;
+    try testing.expect(!editor.tick());
+    try testing.expect(editor.lastMessage() != null);
+    editor.now_ms += 1;
+    try testing.expect(editor.tick());
+    try testing.expectEqual(@as(?[]const u8, null), editor.lastMessage());
     const long: [300]u8 = @splat('x');
     editor.notify("{s}", .{&long});
     try testing.expectEqual(@as(usize, Editor.max_message), editor.lastMessage().?.len);

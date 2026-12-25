@@ -397,7 +397,7 @@ test "commit: a message tab, empty is refused, Ctrl+Enter commits, amend, hook e
     session.typeKeys("# a comment");
     _ = session.press("ctrl+enter");
     _ = session.waitForGit();
-    try expectMessage(&session, "Committed");
+    try testing.expectEqual(@as(?[]const u8, null), editor.lastMessage());
     try testing.expect(!std.mem.eql(u8, editor.name(), "Commit message"));
     const subject = try session.gitOutput(&.{ "log", "-1", "--format=%B" });
     defer testing.allocator.free(subject);
@@ -411,7 +411,7 @@ test "commit: a message tab, empty is refused, Ctrl+Enter commits, amend, hook e
     session.typeKeys(" again");
     _ = session.press("ctrl+enter");
     _ = session.waitForGit();
-    try expectMessage(&session, "Amended the last commit");
+    try testing.expectEqual(@as(?[]const u8, null), editor.lastMessage());
     const amended = try session.gitOutput(&.{ "log", "--format=%s" });
     defer testing.allocator.free(amended);
     try testing.expectEqualStrings("Change bee again\nFirst", amended);
@@ -490,7 +490,7 @@ test "branches: list with the current one marked, create, switch, git refuses" {
     session.typeKeys("dev");
     _ = session.press("enter");
     _ = session.waitForGit();
-    try expectMessage(&session, "Created branch");
+    try testing.expectEqual(@as(?[]const u8, null), editor.lastMessage());
     try testing.expect(session.inStatusBar("dev"));
     try testing.expectEqual(session.workbench.theme.accent, session.recorder.find("dev").?.color);
 
@@ -503,7 +503,7 @@ test "branches: list with the current one marked, create, switch, git refuses" {
     if (!std.mem.eql(u8, editor.git.branches.items[0].name, "main")) _ = session.press("down");
     _ = session.press("enter");
     _ = session.waitForGit();
-    try expectMessage(&session, "Switched branch");
+    try testing.expectEqual(@as(?[]const u8, null), editor.lastMessage());
     try testing.expect(session.inStatusBar("main"));
     try testing.expect(session.shows("bee"));
     try testing.expect(!session.shows("bee on dev"));
@@ -529,7 +529,6 @@ test "blame: gutter text per line, hidden while edited, a click opens the commit
     _ = session.send(.{ .focus = true });
 
     _ = session.press("alt+b");
-    try expectMessage(&session, "Blame on");
     _ = session.waitForGit();
     const first = session.recorder.find("Tester").?;
     try testing.expect(std.mem.indexOf(u8, first.text, " 20") != null);
@@ -562,7 +561,6 @@ test "blame: gutter text per line, hidden while edited, a click opens the commit
     _ = session.press("end");
     try testing.expect(editor.view().left > 0);
     _ = session.press("alt+b");
-    try expectMessage(&session, "Blame off");
     try testing.expectEqual(@as(usize, 0), editor.view().left);
 }
 

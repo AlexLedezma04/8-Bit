@@ -291,7 +291,6 @@ pub const FileTree = struct {
         const target = self.target orelse return;
         if (yes) {
             fs.delete(self.editor.io, target) catch |err| return self.editor.notify("Could not delete {s}: {t}", .{ std.fs.path.basename(target), err });
-            self.editor.notify("Deleted {s}", .{std.fs.path.basename(target)});
             self.refresh();
         }
         self.setTarget(null);

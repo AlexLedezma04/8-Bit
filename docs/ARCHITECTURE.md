@@ -171,9 +171,10 @@ third_party/      vendored C dependencies (SDL3, stb_truetype)
 - **Questions.** The flag for unsaved changes comes from the undo history
   (`History.isModified`). Quit and closing a tab ask Save / Don't save /
   Cancel with an `ask` request; the answer comes back to `Editor.answer`.
-- **Messages.** Everything reports through `Editor.notify`, which keeps the
-  last message; nothing shows it now. The status bar shows the git branch,
-  the language and the terminal button.
+- **Messages.** What goes wrong is reported through `Editor.notify`; what
+  works is not. The status bar shows the last message in place of the git
+  branch for 10 seconds, or until a save or a git command works. It also
+  shows the language and the terminal button.
 - **Sizes.** `ui/layout.zig` derives every size from the cell size, 8x16
   pixels times the zoom (1x to 4x): tab bars are 2.5 rows, list rows, menu
   items and the status bar 1.5 rows.

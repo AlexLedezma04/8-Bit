@@ -378,3 +378,32 @@ test "preview tabs: an opened file keeps its tab only once saved" {
     _ = session.press("ctrl+n");
     try testing.expectEqual(@as(usize, 4), tabs.items.len);
 }
+
+test "what went wrong takes the place of the branch until it is old or a save works" {
+    var session: Session = undefined;
+    try session.init();
+    defer session.deinit();
+    const editor = &session.editor;
+    _ = session.waitForGit();
+    try testing.expect(session.inStatusBar("main"));
+
+    // b.txt is a file, so nothing can be saved in it. Typing goes on.
+    const failed = "Could not save c.txt";
+    picked(&session, .save_file, session.path("b.txt/c.txt"));
+    session.typeKeys("x");
+    _ = session.press("left");
+    try testing.expect(session.inStatusBar(failed));
+    try testing.expect(!session.inStatusBar("main"));
+    try testing.expectEqual(session.workbench.theme.status_bar_error, session.recorder.find(failed).?.color);
+
+    editor.now_ms += editor.timeLeft().?;
+    try testing.expect(editor.tick());
+    session.draw();
+    try testing.expect(!session.inStatusBar(failed));
+    try testing.expect(session.inStatusBar("main"));
+
+    picked(&session, .save_file, session.path("b.txt/c.txt"));
+    try testing.expect(session.inStatusBar(failed));
+    picked(&session, .save_file, session.path("c.txt"));
+    try testing.expect(!session.inStatusBar(failed));
+}

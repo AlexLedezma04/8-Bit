@@ -91,7 +91,9 @@ test "replace: one, then all as one undo step" {
     try testing.expect(session.shows("1 of 2"));
     _ = session.press("alt+a");
     try app.core.buffer.expectText(buffer, "dog dog dog\n");
-    try testing.expectEqualStrings("Replaced 2", session.editor.lastMessage().?);
+    try testing.expectEqual(@as(?[]const u8, null), session.editor.lastMessage());
+    _ = session.press("alt+a");
+    try testing.expect(session.inStatusBar("Not found: cat"));
     _ = session.press("escape");
 
     _ = session.press("ctrl+z");

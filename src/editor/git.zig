@@ -36,8 +36,6 @@ pub const Task = union(enum) {
 };
 
 pub const Action = struct {
-    /// Shown when it worked.
-    done: []const u8 = "",
     /// HEAD can move, so open files and their HEAD text are read again.
     moves_head: bool = false,
     /// Closes the commit message when it worked.
@@ -384,7 +382,7 @@ pub const Git = struct {
     }
 
     pub fn discard(self: *Git, entry: Entry) void {
-        self.act(.{ .done = "Discarded changes" }, &status_zig.discardArgs(entry));
+        self.act(.{}, &status_zig.discardArgs(entry));
     }
 
     /// Commits `message`. An empty message is refused.
@@ -393,7 +391,7 @@ pub const Git = struct {
         var arena: std.heap.ArenaAllocator = .init(self.allocator);
         defer arena.deinit();
         const args = log.commitArgs(arena.allocator(), message, amending) catch return;
-        self.act(.{ .done = if (amending) "Amended the last commit" else "Committed", .moves_head = true, .commit = true }, args);
+        self.act(.{ .moves_head = true, .commit = true }, args);
     }
 
     /// Opens the commit message with the last message, to amend it.
@@ -403,13 +401,13 @@ pub const Git = struct {
     }
 
     pub fn switchBranch(self: *Git, name: []const u8) void {
-        self.act(.{ .done = "Switched branch", .moves_head = true }, &log.switchArgs(name));
+        self.act(.{ .moves_head = true }, &log.switchArgs(name));
     }
 
     pub fn createBranch(self: *Git, name: []const u8) void {
         const trimmed = std.mem.trim(u8, name, " ");
         if (trimmed.len == 0) return;
-        self.act(.{ .done = "Created branch", .moves_head = true }, &log.createArgs(trimmed));
+        self.act(.{ .moves_head = true }, &log.createArgs(trimmed));
     }
 
     // History and branches
@@ -539,9 +537,7 @@ pub const Git = struct {
                 editor_.openCommitMessage(std.mem.trimEnd(u8, job.output.?.stdout, "\n"), true);
             } else if (job.output) |output| editor_.notify("git: {s}", .{output.message()}),
             .action => |action| {
-                if (job.output) |output| {
-                    if (!output.ok) editor_.notify("git: {s}", .{output.message()}) else if (action.done.len > 0) editor_.notify("{s}", .{action.done});
-                }
+                if (ok) editor_.clearMessage() else if (job.output) |output| editor_.notify("git: {s}", .{output.message()});
                 if (ok and action.commit) editor_.closeCommitMessage();
                 self.refresh();
                 if (ok and action.moves_head) return self.headMoved();

@@ -73,7 +73,7 @@ test "open settings with Ctrl+, , change them, save, and they apply at once" {
 
     session.retype(".{ .tab_width = 2, .use_spaces = false, .wrap = true, .zoom = 3, .line_numbers = false, .undo_limit_mb = 1 }");
     _ = session.press("ctrl+s");
-    try testing.expectEqualStrings("Saved settings.zon", editor.lastMessage().?);
+    try testing.expectEqual(@as(?[]const u8, null), editor.lastMessage());
     try testing.expectEqual(@as(usize, 2), editor.doc().tab_width);
     try testing.expect(!editor.doc().soft_tabs);
     try testing.expect(editor.view().wrap);
@@ -110,7 +110,6 @@ test "Alt+Shift+T switches themes, the settings file remembers it, and user them
 
     try testing.expectEqual(app.ui.theme.Color.rgb(0x1e1f22), session.loadTheme().background);
     _ = session.press("alt+shift+t");
-    try testing.expectEqualStrings("Theme: light", editor.lastMessage().?);
     try testing.expectEqualStrings("light", editor.settings.theme);
     try testing.expectEqual(app.ui.theme.Color.rgb(0xffffff), session.loadTheme().background);
     const text = try session.read("settings.zon");

@@ -70,10 +70,13 @@ const App = struct {
                 break :blk null;
             },
             .prompt => unreachable, // opened by the workbench
-            .ask => |question| self.workbench.answer(question.question, dialog.ask(&self.window, question.question, question.name) orelse blk: {
-                self.editor.notify("Could not show a message box", .{});
-                break :blk .cancel;
-            }),
+            .ask => |question| blk: {
+                const answer = dialog.ask(&self.window, question.question, question.name);
+                // The question can have been open for long.
+                self.editor.now_ms = input.now();
+                if (answer == null) self.editor.notify("Could not show a message box", .{});
+                break :blk self.workbench.answer(question.question, answer orelse .cancel);
+            },
         };
     }
 };

@@ -81,7 +81,7 @@ test "open a file, edit it with keys, save it, and the bytes on disk are right" 
 
     try testing.expectEqual(@as(?Request, null), session.press(.char('s'), ctrl));
     try testing.expect(!editor.isModified());
-    try testing.expectEqualStrings("Saved main.zig", editor.lastMessage().?);
+    try testing.expectEqual(@as(?[]const u8, null), editor.lastMessage());
     try session.expectFile("main.zig", "fn main() void {\r\n    return;\r\n}");
 }
 

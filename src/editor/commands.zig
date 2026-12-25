@@ -195,16 +195,13 @@ fn execute(editor: *Editor, command: Command) !?Request {
             if (!editor.find.step(doc, if (command == .find_next) .forward else .back)) editor.notify("Not found: {s}", .{editor.find.needle.items});
         },
         .replace_next => if (!try editor.find.replaceNext(doc)) editor.notify("Not found: {s}", .{editor.find.needle.items}),
-        .replace_all => editor.notify("Replaced {d}", .{try editor.find.replaceAll(doc)}),
+        .replace_all => if (try editor.find.replaceAll(doc) == 0) editor.notify("Not found: {s}", .{editor.find.needle.items}),
         .toggle_comment => try editor.toggleComment(),
         .goto_bracket => editor.gotoBracket(),
         .set_language => return .{ .prompt = .language },
-        .toggle_match_case => editor.notify("Match case {s}", .{if (editor.find.toggle(.match_case)) "on" else "off"}),
-        .toggle_whole_word => editor.notify("Whole word {s}", .{if (editor.find.toggle(.whole_word)) "on" else "off"}),
-        .toggle_wrap => {
-            view.setWrap(!view.wrap);
-            editor.notify("Line wrap {s}", .{if (view.wrap) "on" else "off"});
-        },
+        .toggle_match_case => editor.find.toggle(.match_case),
+        .toggle_whole_word => editor.find.toggle(.whole_word),
+        .toggle_wrap => view.setWrap(!view.wrap),
         .zoom_in => editor.setZoom(@as(i32, editor.zoom) + 1),
         .zoom_out => editor.setZoom(@as(i32, editor.zoom) - 1),
         .zoom_reset => editor.setZoom(editor.default_zoom),
@@ -309,7 +306,6 @@ test "zoom and wrap commands" {
 
     _ = run(&editor, .toggle_wrap);
     try testing.expect(editor.view().wrap);
-    try testing.expectEqualStrings("Line wrap on", editor.lastMessage().?);
 }
 
 test "tab and pane commands" {

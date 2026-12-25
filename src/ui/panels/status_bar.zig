@@ -1,5 +1,6 @@
-//! The bottom line: the git branch on the left; the language of the file
-//! and the button that shows or hides the terminal on the right.
+//! The bottom line: the git branch on the left, or for a moment what went
+//! wrong; the language of the file and the button that shows or hides the
+//! terminal on the right.
 const Status = @import("../../editor/editor.zig").Status;
 const Canvas = @import("../canvas.zig").Canvas;
 const layout = @import("../layout.zig");
@@ -52,6 +53,12 @@ pub fn draw(canvas: Canvas, look: Look, status: Status, bar: Rect) void {
     const button = terminalButton(metrics, bar);
     if (status.terminal) canvas.fillRect(button, theme.list_inactive) else if (look.hovered(button)) canvas.fillRect(button, theme.hover);
     drawIcon(canvas, metrics, button, if (status.terminal) theme.tab_active_text else theme.status_bar_text);
-    canvas.drawLabel(button.x - metrics.cell - metrics.labelWidth(status.language), y, status.language, theme.status_bar_text);
-    canvas.drawLabel(bar.x + metrics.cell, y, status.branch, theme.status_bar_text);
+    const language_x = button.x - metrics.cell - metrics.labelWidth(status.language);
+    canvas.drawLabel(language_x, y, status.language, theme.status_bar_text);
+    const x = bar.x + metrics.cell;
+    canvas.setClip(.{ .x = x, .y = bar.y, .w = @max(0, language_x - metrics.cell - x), .h = bar.h });
+    if (status.message) |message| {
+        canvas.drawLabel(x, y, message, theme.status_bar_error);
+    } else canvas.drawLabel(x, y, status.branch, theme.status_bar_text);
+    canvas.setClip(null);
 }
