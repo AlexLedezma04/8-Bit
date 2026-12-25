@@ -78,7 +78,7 @@ test "welcome: recent folders newest first, click opens, x and Delete remove, ke
     _ = session.editor.closeFolder();
     session.draw();
     try testing.expect(session.shows("Open Folder..."));
-    try testing.expect(session.shows("Ctrl+Shift+O"));
+    try testing.expect(session.shows(app.editor.keymap.ctrl_name ++ "+Shift+O"));
     try testing.expect(!session.shows("Files"));
     // Newest first: "a", then the session folder.
     const newest = session.last("a").?;

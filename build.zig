@@ -1,16 +1,20 @@
 const std = @import("std");
+const builtin = @import("builtin");
 
 const sdl_root = "third_party/SDL3-3.4.20";
 
 /// Hard rule: every release exe must be at most 2 MiB.
 const size_limit = 2 * 1024 * 1024;
 
-/// Targets checked by `zig build size`.
+/// Targets checked by `zig build size`: the Mac's on a Mac, which has the SDK,
+/// the others elsewhere.
 const size_targets = [_]struct { name: []const u8, query: std.Target.Query }{
     .{ .name = "linux-x86_64", .query = .{ .cpu_arch = .x86_64, .os_tag = .linux, .abi = .gnu } },
     .{ .name = "windows-x86_64", .query = .{ .cpu_arch = .x86_64, .os_tag = .windows } },
     .{ .name = "linux-aarch64", .query = .{ .cpu_arch = .aarch64, .os_tag = .linux, .abi = .gnu } },
     .{ .name = "windows-aarch64", .query = .{ .cpu_arch = .aarch64, .os_tag = .windows } },
+    .{ .name = "macos-x86_64", .query = .{ .cpu_arch = .x86_64, .os_tag = .macos } },
+    .{ .name = "macos-aarch64", .query = .{ .cpu_arch = .aarch64, .os_tag = .macos } },
 };
 
 pub fn build(b: *std.Build) void {
@@ -60,6 +64,7 @@ pub fn build(b: *std.Build) void {
     }));
     size_check.addArg(b.fmt("{d}", .{size_limit}));
     for (size_targets) |t| {
+        if ((t.query.os_tag == .macos) != (builtin.os.tag == .macos)) continue;
         size_check.addArg(t.name);
         size_check.addFileArg(addEditor(b, b.resolveTargetQuery(t.query), .ReleaseSmall, assets, null).getEmittedBin());
     }
@@ -94,6 +99,7 @@ fn addEditor(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.buil
     options.addOption([:0]const u8, "version", @import("build.zig.zon").version);
     exe.root_module.addOptions("build_options", options);
     exe.root_module.linkLibrary(buildSdl(b, target, optimize));
+    addMacSdk(b, exe.root_module, target);
     addStb(b, exe.root_module, target, optimize);
     // A window app: no console window opens behind it.
     if (target.result.os.tag == .windows) exe.subsystem = .windows;
@@ -103,9 +109,19 @@ fn addEditor(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.buil
 }
 
 /// None in a Linux release: nothing unwinds the stack there, so the tables
-/// are only size. Windows needs them for SEH, debug builds for stack traces.
+/// are only size. Windows needs them for SEH, macOS for Objective-C
+/// exceptions, debug builds for stack traces.
 fn unwindTables(target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) ?std.builtin.UnwindTables {
-    return if (target.result.os.tag == .windows or optimize == .debug) null else .none;
+    return if (target.result.os.tag != .linux or optimize == .debug) null else .none;
+}
+
+/// Zig finds the SDK by itself only when it builds for the Mac it runs on.
+fn addMacSdk(b: *std.Build, mod: *std.Build.Module, target: std.Build.ResolvedTarget) void {
+    if (target.result.os.tag != .macos) return;
+    const sdk = std.zig.system.darwin.getSdk(b.allocator, b.graph.io, &target.result) orelse return;
+    mod.addSystemFrameworkPath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "System/Library/Frameworks" }) });
+    mod.addSystemIncludePath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "usr/include" }) });
+    mod.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "usr/lib" }) });
 }
 
 /// stb_truetype, which reads the built-in fonts: C code and its Zig import "stb".
@@ -192,13 +208,21 @@ fn buildSdl(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.built
             mod.addIncludePath(b.path("third_party/X11/include"));
             mod.addIncludePath(b.path("third_party/wayland/include"));
             mod.addIncludePath(b.path("third_party/wayland/generated"));
-            mod.addCSourceFiles(.{ .root = root, .files = &linux_sources, .flags = flags });
+            mod.addCSourceFiles(.{ .root = root, .files = &(unix_sources ++ linux_sources), .flags = flags });
             for (wayland_protocols) |name| mod.addCSourceFile(.{
                 .file = b.path(b.fmt("third_party/wayland/generated/{s}-protocol.c", .{name})),
                 .flags = flags,
             });
         },
-        else => @panic("8-Bit supports Windows and Linux only"),
+        .macos => {
+            addMacSdk(b, mod, target);
+            mod.addCSourceFiles(.{ .root = root, .files = &unix_sources, .flags = flags });
+            mod.addCSourceFiles(.{ .root = root, .files = &macos_sources, .flags = flags ++ .{"-fobjc-arc"} });
+            for ([_][]const u8{
+                "Cocoa", "Carbon", "CoreVideo", "IOKit", "OpenGL", "UniformTypeIdentifiers",
+            }) |name| mod.linkFramework(name, .{});
+        },
+        else => @panic("8-Bit supports Windows, Linux and macOS only"),
     }
 
     return lib;
@@ -320,20 +344,11 @@ const windows_sources = [_][]const u8{
     "video/windows/SDL_windowswindow.c",
 };
 
-const linux_sources = [_][]const u8{
-    "core/unix/SDL_appid.c",
-    "core/unix/SDL_gtk.c",
-    "core/unix/SDL_poll.c",
-    "core/linux/SDL_threadprio.c",
-    "dialog/unix/SDL_portaldialog.c",
-    "dialog/unix/SDL_unixdialog.c",
-    "dialog/unix/SDL_zenitydialog.c",
+/// For Linux and macOS.
+const unix_sources = [_][]const u8{
     "filesystem/posix/SDL_sysfsops.c",
-    "filesystem/unix/SDL_sysfilesystem.c",
     "loadso/dlopen/SDL_sysloadso.c",
     "process/posix/SDL_posixprocess.c",
-    "locale/unix/SDL_syslocale.c",
-    "misc/unix/SDL_sysurl.c",
     "thread/generic/SDL_sysrwlock.c",
     "thread/pthread/SDL_syscond.c",
     "thread/pthread/SDL_sysmutex.c",
@@ -342,6 +357,19 @@ const linux_sources = [_][]const u8{
     "thread/pthread/SDL_systls.c",
     "time/unix/SDL_systime.c",
     "timer/unix/SDL_systimer.c",
+};
+
+const linux_sources = [_][]const u8{
+    "core/unix/SDL_appid.c",
+    "core/unix/SDL_gtk.c",
+    "core/unix/SDL_poll.c",
+    "core/linux/SDL_threadprio.c",
+    "dialog/unix/SDL_portaldialog.c",
+    "dialog/unix/SDL_unixdialog.c",
+    "dialog/unix/SDL_zenitydialog.c",
+    "filesystem/unix/SDL_sysfilesystem.c",
+    "locale/unix/SDL_syslocale.c",
+    "misc/unix/SDL_sysurl.c",
     "video/x11/edid-parse.c",
     "video/x11/SDL_x11clipboard.c",
     "video/x11/SDL_x11dyn.c",
@@ -378,6 +406,24 @@ const linux_sources = [_][]const u8{
     "video/wayland/SDL_waylandutil.c",
     "video/wayland/SDL_waylandvideo.c",
     "video/wayland/SDL_waylandwindow.c",
+};
+
+const macos_sources = [_][]const u8{
+    "dialog/cocoa/SDL_cocoadialog.m",
+    "filesystem/cocoa/SDL_sysfilesystem.m",
+    "locale/macos/SDL_syslocale.m",
+    "misc/macos/SDL_sysurl.m",
+    "video/cocoa/SDL_cocoaclipboard.m",
+    "video/cocoa/SDL_cocoaevents.m",
+    "video/cocoa/SDL_cocoakeyboard.m",
+    "video/cocoa/SDL_cocoamessagebox.m",
+    "video/cocoa/SDL_cocoamodes.m",
+    "video/cocoa/SDL_cocoamouse.m",
+    "video/cocoa/SDL_cocoaopengl.m",
+    "video/cocoa/SDL_cocoapen.m",
+    "video/cocoa/SDL_cocoashape.m",
+    "video/cocoa/SDL_cocoavideo.m",
+    "video/cocoa/SDL_cocoawindow.m",
 };
 
 /// Wayland protocols SDL uses. Their code is pre-generated with wayland-scanner

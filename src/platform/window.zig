@@ -1,5 +1,6 @@
 //! Window lifecycle. Drawing goes through platform/renderer.zig.
 const std = @import("std");
+const mac = @import("builtin").os.tag == .macos;
 const c = @import("sdl.zig").c;
 const Image = @import("png.zig").Image;
 
@@ -29,8 +30,14 @@ pub const Window = struct {
         // Keypad keys come as the keys they type, or as arrows, Home, End and
         // so on without Num Lock (hide_numpad); the rest are SDL's defaults.
         _ = c.SDL_SetHint(c.SDL_HINT_KEYCODE_OPTIONS, "hide_numpad,french_numbers,latin_letters");
+        // On a Mac: the left Option is Alt, held keys repeat, scrolling glides.
+        _ = c.SDL_SetHint(c.SDL_HINT_MAC_OPTION_AS_ALT, "only_left");
+        _ = c.SDL_SetHint(c.SDL_HINT_MAC_PRESS_AND_HOLD, "0");
+        _ = c.SDL_SetHint(c.SDL_HINT_MAC_SCROLL_MOMENTUM, "1");
         if (!c.SDL_Init(c.SDL_INIT_VIDEO)) return error.SdlInit;
         errdefer c.SDL_Quit();
+        // The keypad of a Mac has no Num Lock: it always types numbers.
+        if (mac) c.SDL_SetModState(c.SDL_KMOD_NUM);
 
         const flags = c.SDL_WINDOW_RESIZABLE | c.SDL_WINDOW_HIGH_PIXEL_DENSITY;
         const handle = c.SDL_CreateWindow(opts.title, opts.width, opts.height, flags) orelse {
@@ -42,7 +49,9 @@ pub const Window = struct {
         return .{ .handle = handle };
     }
 
+    /// Not on a Mac, where the app bundle has the icon.
     pub fn setIcon(self: *Window, image: Image) void {
+        if (mac) return;
         const surface = c.SDL_CreateSurfaceFrom(@intCast(image.width), @intCast(image.height), c.SDL_PIXELFORMAT_RGBA32, image.pixels.ptr, @intCast(image.width * 4)) orelse return;
         defer c.SDL_DestroySurface(surface);
         _ = c.SDL_SetWindowIcon(self.handle, surface);

@@ -1,5 +1,6 @@
 //! Turns SDL events into plain editor events. No SDL type leaves this file.
 const std = @import("std");
+const mac = @import("builtin").os.tag == .macos;
 const c = @import("sdl.zig").c;
 const event = @import("event.zig");
 const Event = event.Event;
@@ -86,6 +87,7 @@ fn translate(ev: c.SDL_Event) ?Event {
         c.SDL_EVENT_KEY_DOWN => .{ .key = .{
             .key = keyOf(ev.key.key) orelse .other,
             .mods = modsOf(ev.key.mod),
+            .command = mac and ev.key.mod & c.SDL_KMOD_GUI != 0,
         } },
         c.SDL_EVENT_KEY_UP => .key_up,
         c.SDL_EVENT_TEXT_INPUT => .{ .text = std.mem.span(ev.text.text) },
@@ -130,10 +132,11 @@ fn buttonOf(sdl: u8) ?event.MouseButton {
     return null;
 }
 
+/// On a Mac, Command is Ctrl too, and the right Option types characters, as AltGr.
 fn modsOf(mod: c.SDL_Keymod) Mods {
     return .{
-        .ctrl = mod & c.SDL_KMOD_CTRL != 0,
+        .ctrl = mod & (if (mac) c.SDL_KMOD_CTRL | c.SDL_KMOD_GUI else c.SDL_KMOD_CTRL) != 0,
         .shift = mod & c.SDL_KMOD_SHIFT != 0,
-        .alt = mod & c.SDL_KMOD_ALT != 0,
+        .alt = mod & (if (mac) c.SDL_KMOD_LALT else c.SDL_KMOD_ALT) != 0,
     };
 }

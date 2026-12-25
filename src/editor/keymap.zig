@@ -1,6 +1,7 @@
 //! Key bindings: the default table from key combos to commands, and the
 //! user's bindings from `keymap.zon`, which win over the defaults.
 const std = @import("std");
+const builtin = @import("builtin");
 const event = @import("../platform/event.zig");
 const Key = event.Key;
 const Mods = event.Mods;
@@ -11,6 +12,9 @@ pub const Binding = struct { key: Key, mods: Mods = .{}, command: Command };
 
 /// One binding of `keymap.zon`, by name: `.{ .key = "ctrl+shift+k", .command = "save" }`.
 pub const Entry = struct { key: []const u8, command: []const u8 };
+
+/// The keycap of Ctrl in labels. On a Mac, Command works as Ctrl.
+pub const ctrl_name = if (builtin.os.tag == .macos) "Cmd" else "Ctrl";
 
 const ctrl: Mods = .{ .ctrl = true };
 const shift: Mods = .{ .shift = true };

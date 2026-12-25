@@ -1,13 +1,13 @@
-//! A shell in a pseudo-terminal: `/dev/ptmx` and fork on Linux, ConPTY on
-//! Windows, behind one API picked at compile time. Output is read on a
-//! thread of its own and handed to a callback. No SDL and no libc, so the
-//! tests run a real shell.
+//! A shell in a pseudo-terminal: `/dev/ptmx` and fork on Linux and macOS,
+//! ConPTY on Windows, behind one API picked at compile time. Output is read
+//! on a thread of its own and handed to a callback. No SDL, so the tests run
+//! a real shell.
 const std = @import("std");
 const builtin = @import("builtin");
 
 pub const Options = struct {
-    /// The shell program; empty means `$SHELL` (else /bin/sh) on Linux and
-    /// PowerShell on Windows. Windows takes a whole command line.
+    /// The shell program; empty means `$SHELL` (else /bin/sh) and, on
+    /// Windows, PowerShell. Windows takes a whole command line.
     shell: []const u8 = "",
     /// Where the shell starts; null is the current folder.
     cwd: ?[]const u8 = null,
@@ -22,61 +22,72 @@ pub const Options = struct {
     on_output: *const fn (context: *anyopaque, bytes: ?[]const u8) void,
 };
 
-pub const Pty = if (builtin.os.tag == .windows) WindowsPty else LinuxPty;
+pub const Pty = if (builtin.os.tag == .windows) WindowsPty else PosixPty;
+
+const mac = builtin.os.tag == .macos;
 
 const read_size = 64 * 1024;
 
-const LinuxPty = struct {
-    const linux = std.os.linux;
+const PosixPty = struct {
+    const c = std.c;
+    extern "c" fn grantpt(fd: c.fd_t) c_int;
+    extern "c" fn unlockpt(fd: c.fd_t) c_int;
+    extern "c" fn ptsname(fd: c.fd_t) ?[*:0]const u8;
+
+    // std lacks the Mac's.
+    const set_size: c_int = if (mac) @bitCast(@as(c_uint, 0x80087467)) else c.T.IOCSWINSZ;
+    const set_terminal: c_int = if (mac) 0x20007461 else c.T.IOCSCTTY;
 
     allocator: std.mem.Allocator,
-    master: linux.fd_t,
-    pid: linux.pid_t,
+    master: c.fd_t,
+    pid: c.pid_t,
     /// Writing to it stops the reader.
-    stop: [2]linux.fd_t,
+    stop: [2]c.fd_t,
     thread: std.Thread,
     context: *anyopaque,
     on_output: *const fn (*anyopaque, ?[]const u8) void,
 
-    pub fn spawn(allocator: std.mem.Allocator, options: Options) !*LinuxPty {
+    pub fn spawn(allocator: std.mem.Allocator, options: Options) !*PosixPty {
         var arena_state: std.heap.ArenaAllocator = .init(allocator);
         defer arena_state.deinit();
         const arena = arena_state.allocator();
 
-        const fd: linux.fd_t = @intCast(try check(linux.openat(linux.AT.FDCWD, "/dev/ptmx", .{ .ACCMODE = .RDWR, .NOCTTY = true, .CLOEXEC = true }, 0)));
-        errdefer _ = linux.close(fd);
-        var unlock: c_int = 0;
-        _ = try check(linux.ioctl(fd, linux.T.IOCSPTLCK, @intFromPtr(&unlock)));
-        var number: c_uint = 0;
-        _ = try check(linux.ioctl(fd, linux.T.IOCGPTN, @intFromPtr(&number)));
-        const size: std.posix.winsize = .{ .row = options.rows, .col = options.cols, .xpixel = 0, .ypixel = 0 };
-        _ = linux.ioctl(fd, linux.T.IOCSWINSZ, @intFromPtr(&size));
+        const flags: c.O = .{ .ACCMODE = .RDWR, .NOCTTY = true, .CLOEXEC = true };
+        const fd = try check(c.open("/dev/ptmx", flags));
+        errdefer _ = c.close(fd);
+        _ = try check(grantpt(fd));
+        _ = try check(unlockpt(fd));
+        // Open before the fork: a Mac reads the end of a pty nobody has open yet.
+        const slave = try check(c.open(ptsname(fd) orelse return error.Unexpected, flags));
+        defer _ = c.close(slave);
+        const size: c.winsize = .{ .row = options.rows, .col = options.cols, .xpixel = 0, .ypixel = 0 };
+        _ = c.ioctl(fd, set_size, &size);
 
         // Everything the child needs is made before the fork: after it, only
         // system calls are safe.
-        const slave = try std.fmt.allocPrintSentinel(arena, "/dev/pts/{d}", .{number}, 0);
         const env = try environment(arena, options.env);
         const shell = if (options.shell.len > 0) options.shell else if (options.env) |map| map.get("SHELL") orelse "/bin/sh" else "/bin/sh";
         const programs = try candidates(arena, shell, if (options.env) |map| map.get("PATH") else null);
         const argv = try arena.allocSentinel(?[*:0]const u8, 1, null);
-        argv[0] = programs[0];
+        // The dash asks for a login shell: apps on a Mac start without the user's PATH.
+        argv[0] = if (mac) try std.fmt.allocPrintSentinel(arena, "-{s}", .{std.fs.path.basename(shell)}, 0) else programs[0];
         const cwd: ?[*:0]const u8 = if (options.cwd) |dir| try arena.dupeSentinel(u8, dir, 0) else null;
 
-        var stop: [2]linux.fd_t = undefined;
-        _ = try check(linux.pipe2(&stop, .{ .CLOEXEC = true }));
+        var stop: [2]c.fd_t = undefined;
+        _ = try check(c.pipe(&stop));
         errdefer for (stop) |end| {
-            _ = linux.close(end);
+            _ = c.close(end);
         };
+        for (stop) |end| _ = c.fcntl(end, c.F.SETFD, @as(c_int, c.FD_CLOEXEC));
 
-        const forked = try check(linux.fork());
-        if (forked == 0) child(slave, cwd, programs, argv, env);
-        const pid: linux.pid_t = @intCast(forked);
+        const pid = try check(c.fork());
+        if (pid == 0) child(slave, cwd, programs, argv, env);
         errdefer {
-            _ = linux.kill(pid, .KILL);
+            _ = c.kill(pid, .KILL);
             reap(pid);
         }
 
-        const self = try allocator.create(LinuxPty);
+        const self = try allocator.create(PosixPty);
         errdefer allocator.destroy(self);
         self.* = .{
             .allocator = allocator,
@@ -93,30 +104,23 @@ const LinuxPty = struct {
 
     /// The child side of the fork: a new session with the pty as its
     /// terminal, then the shell.
-    fn child(slave: [*:0]const u8, cwd: ?[*:0]const u8, programs: []const [*:0]const u8, argv: [*:null]?[*:0]const u8, env: [*:null]const ?[*:0]const u8) noreturn {
-        _ = linux.setsid();
-        const opened = linux.openat(linux.AT.FDCWD, slave, .{ .ACCMODE = .RDWR }, 0);
-        if (linux.errno(opened) != .SUCCESS) linux.exit(127);
-        const fd: linux.fd_t = @intCast(opened);
-        _ = linux.ioctl(fd, linux.T.IOCSCTTY, 0);
-        for (0..3) |std_fd| _ = linux.dup2(fd, @intCast(std_fd));
-        if (fd > 2) _ = linux.close(fd);
-        if (cwd) |dir| _ = linux.chdir(dir);
+    fn child(slave: c.fd_t, cwd: ?[*:0]const u8, programs: []const [*:0]const u8, argv: [*:null]const ?[*:0]const u8, env: [*:null]const ?[*:0]const u8) noreturn {
+        _ = c.setsid();
+        _ = c.ioctl(slave, set_terminal, @as(c_int, 0));
+        for (0..3) |std_fd| _ = c.dup2(slave, @intCast(std_fd));
+        if (cwd) |dir| _ = c.chdir(dir);
         // Ignored signals stay ignored after exec: the editor ignores
         // SIGPIPE, and one started in the background ignores SIGINT. The
         // shell gets them all back.
-        const default: linux.Sigaction = .{ .handler = .{ .handler = linux.SIG.DFL }, .mask = linux.sigemptyset(), .flags = 0 };
+        const default: c.Sigaction = .{ .handler = .{ .handler = c.SIG.DFL }, .mask = std.posix.sigemptyset(), .flags = 0 };
         for (1..32) |number| {
-            const signal: linux.SIG = @fromBackingInt(@as(u32, @intCast(number)));
-            if (signal != .KILL and signal != .STOP) _ = linux.sigaction(signal, &default, null);
+            const signal: c.SIG = @fromBackingInt(@as(u32, @intCast(number)));
+            if (signal != .KILL and signal != .STOP) _ = c.sigaction(signal, &default, null);
         }
-        const none = linux.sigemptyset();
-        _ = linux.sigprocmask(linux.SIG.SETMASK, &none, null);
-        for (programs) |program| {
-            argv[0] = program;
-            _ = linux.execve(program, argv, env);
-        }
-        linux.exit(127);
+        const none = std.posix.sigemptyset();
+        _ = c.sigprocmask(c.SIG.SETMASK, &none, null);
+        for (programs) |program| _ = c.execve(program, argv, env);
+        c._exit(127);
     }
 
     /// The paths to try for `shell`: itself if it has a slash, else each
@@ -137,23 +141,25 @@ const LinuxPty = struct {
         var map: std.process.Environ.Map = if (env) |given| try given.clone(arena) else .init(arena);
         try map.put("TERM", "xterm-256color");
         try map.put("COLORTERM", "truecolor");
+        // Apps on a Mac start without it, and shells then take UTF-8 for bytes.
+        if (mac and map.get("LANG") == null) try map.put("LANG", "en_US.UTF-8");
         const block = try map.createPosixBlock(arena, .{});
         return @ptrCast(block.slice.ptr);
     }
 
-    fn readLoop(self: *LinuxPty) void {
+    fn readLoop(self: *PosixPty) void {
         var buffer: [read_size]u8 = undefined;
         while (true) {
-            var fds = [_]linux.pollfd{
-                .{ .fd = self.master, .events = linux.POLL.IN, .revents = 0 },
-                .{ .fd = self.stop[0], .events = linux.POLL.IN, .revents = 0 },
+            var fds = [_]c.pollfd{
+                .{ .fd = self.master, .events = c.POLL.IN, .revents = 0 },
+                .{ .fd = self.stop[0], .events = c.POLL.IN, .revents = 0 },
             };
-            const polled = linux.poll(&fds, fds.len, -1);
-            if (linux.errno(polled) == .INTR) continue;
-            if (linux.errno(polled) != .SUCCESS or fds[1].revents != 0) return;
-            const got = linux.read(self.master, &buffer, buffer.len);
-            switch (linux.errno(got)) {
-                .SUCCESS => if (got == 0) break else self.on_output(self.context, buffer[0..got]),
+            const polled = c.poll(&fds, fds.len, -1);
+            if (c.errno(polled) == .INTR) continue;
+            if (c.errno(polled) != .SUCCESS or fds[1].revents != 0) return;
+            const got = c.read(self.master, &buffer, buffer.len);
+            switch (c.errno(got)) {
+                .SUCCESS => if (got == 0) break else self.on_output(self.context, buffer[0..@intCast(got)]),
                 .INTR, .AGAIN => {},
                 // EIO: every program on the terminal has closed it.
                 else => break,
@@ -163,12 +169,12 @@ const LinuxPty = struct {
     }
 
     /// Writes all of `bytes` to the shell.
-    pub fn write(self: *LinuxPty, bytes: []const u8) void {
+    pub fn write(self: *PosixPty, bytes: []const u8) void {
         var rest = bytes;
         while (rest.len > 0) {
-            const wrote = linux.write(self.master, rest.ptr, rest.len);
-            switch (linux.errno(wrote)) {
-                .SUCCESS => rest = rest[wrote..],
+            const wrote = c.write(self.master, rest.ptr, rest.len);
+            switch (c.errno(wrote)) {
+                .SUCCESS => rest = rest[@intCast(wrote)..],
                 .INTR, .AGAIN => {},
                 else => return,
             }
@@ -176,36 +182,35 @@ const LinuxPty = struct {
     }
 
     /// Tells the shell its new size; it gets SIGWINCH.
-    pub fn resize(self: *LinuxPty, cols: u16, rows: u16) void {
-        const size: std.posix.winsize = .{ .row = rows, .col = cols, .xpixel = 0, .ypixel = 0 };
-        _ = linux.ioctl(self.master, linux.T.IOCSWINSZ, @intFromPtr(&size));
+    pub fn resize(self: *PosixPty, cols: u16, rows: u16) void {
+        const size: c.winsize = .{ .row = rows, .col = cols, .xpixel = 0, .ypixel = 0 };
+        _ = c.ioctl(self.master, set_size, &size);
     }
 
     /// Stops the reader, hangs up the shell and waits for it.
-    pub fn destroy(self: *LinuxPty) void {
-        _ = linux.write(self.stop[1], "x", 1);
+    pub fn destroy(self: *PosixPty) void {
+        _ = c.write(self.stop[1], "x", 1);
         self.thread.join();
-        _ = linux.kill(self.pid, .HUP);
-        _ = linux.close(self.master);
+        _ = c.kill(self.pid, .HUP);
+        _ = c.close(self.master);
         reap(self.pid);
-        for (self.stop) |end| _ = linux.close(end);
+        for (self.stop) |end| _ = c.close(end);
         self.allocator.destroy(self);
     }
 
     /// Waits a moment for `pid` to end, then kills it.
-    fn reap(pid: linux.pid_t) void {
-        var status: i32 = 0;
+    fn reap(pid: c.pid_t) void {
         for (0..20) |_| {
-            if (linux.wait4(pid, &status, linux.W.NOHANG, null) != 0) return;
-            const pause: linux.timespec = .{ .sec = 0, .nsec = 5 * std.time.ns_per_ms };
-            _ = linux.nanosleep(&pause, null);
+            if (c.waitpid(pid, null, c.W.NOHANG) != 0) return;
+            const pause: c.timespec = .{ .sec = 0, .nsec = 5 * std.time.ns_per_ms };
+            _ = c.nanosleep(&pause, null);
         }
-        _ = linux.kill(pid, .KILL);
-        _ = linux.wait4(pid, &status, 0, null);
+        _ = c.kill(pid, .KILL);
+        _ = c.waitpid(pid, null, 0);
     }
 
-    fn check(rc: usize) !usize {
-        return switch (linux.errno(rc)) {
+    fn check(rc: c_int) !c_int {
+        return switch (c.errno(rc)) {
             .SUCCESS => rc,
             .NOENT => error.FileNotFound,
             .ACCES, .PERM => error.AccessDenied,
@@ -434,7 +439,7 @@ test "a real shell: output, input, resize, exit" {
     defer pty.destroy();
 
     pty.write(if (windows) "echo %TERM%-hello\r" else "echo $TERM-$((40+2))\r");
-    // cmd.exe has no TERM of its own; the shell on Linux gets ours.
+    // cmd.exe has no TERM of its own; the other shells get ours.
     try collector.waitFor(if (windows) "-hello" else "xterm-256color-42");
     pty.resize(50, 12);
     if (!windows) {
@@ -446,13 +451,13 @@ test "a real shell: output, input, resize, exit" {
 }
 
 test "the shell gets back signals the editor ignores" {
-    if (builtin.os.tag == .windows) return error.SkipZigTest;
-    const linux = std.os.linux;
+    if (builtin.os.tag != .linux) return error.SkipZigTest; // reads /proc
     // As when the editor is started in the background.
-    const ignore: linux.Sigaction = .{ .handler = .{ .handler = linux.SIG.IGN }, .mask = linux.sigemptyset(), .flags = 0 };
-    var old: linux.Sigaction = undefined;
-    _ = linux.sigaction(.INT, &ignore, &old);
-    defer _ = linux.sigaction(.INT, &old, null);
+    const posix = std.posix;
+    const ignore: posix.Sigaction = .{ .handler = .{ .handler = posix.SIG.IGN }, .mask = posix.sigemptyset(), .flags = 0 };
+    var old: posix.Sigaction = undefined;
+    posix.sigaction(.INT, &ignore, &old);
+    defer posix.sigaction(.INT, &old, null);
 
     var collector: Collector = .{ .mailbox = .{ .allocator = testing.allocator, .io = testing.io, .wake = noWake } };
     defer collector.deinit();

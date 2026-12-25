@@ -34,8 +34,10 @@
 #include "SDL_build_config_windows.h"
 #elif defined(SDL_PLATFORM_LINUX)
 #include "SDL_build_config_linux.h"
+#elif defined(SDL_PLATFORM_MACOS)
+#include "SDL_build_config_macos.h"
 #else
-#error "8-Bit supports Windows and Linux only"
+#error "8-Bit supports Windows, Linux and macOS only"
 #endif
 
 #ifdef USING_GENERATED_CONFIG_H

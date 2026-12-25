@@ -1,5 +1,6 @@
 //! Fonts installed on the system, for characters the built-in ones lack.
-//! Linux asks fontconfig, loaded when first needed; Windows has fixed files.
+//! Linux asks fontconfig, loaded when first needed; Windows and macOS have
+//! fixed files.
 //! Used by the drawing thread only. SDL-free.
 const std = @import("std");
 const builtin = @import("builtin");
@@ -21,7 +22,7 @@ pub fn find(cp: u21) ?*const Face {
     if (known.get(cp)) |face| return face;
     const face = for (loaded.items) |font| {
         if (font.face.glyphOf(cp) != 0) break font.face;
-    } else if (builtin.os.tag == .windows) windows(cp) else fontconfig(cp);
+    } else if (fixed) |files| inFixed(files, cp) else fontconfig(cp);
     known.put(allocator, cp, face) catch {};
     return face;
 }
@@ -30,7 +31,7 @@ pub fn find(cp: u21) ?*const Face {
 pub fn emoji(cp: u21) ?*const Emoji {
     if (!emoji_tried) {
         emoji_tried = true;
-        emoji_font = if (builtin.os.tag == .windows) readEmoji("C:\\Windows\\Fonts\\seguiemj.ttf") else fontconfigEmoji();
+        emoji_font = if (fixed) |files| readEmoji(files.folder ++ files.emoji) else fontconfigEmoji();
     }
     const font = if (emoji_font) |*found| found else return null;
     return if (font.glyphOf(cp) != 0) font else null;
@@ -40,12 +41,7 @@ var emoji_font: ?Emoji = null;
 var emoji_tried = false;
 
 fn readEmoji(path: []const u8) ?Emoji {
-    const io = std.Io.Threaded.global_single_threaded.io();
-    const bytes = fs.read(io, allocator, path) catch return null;
-    return Emoji.init(bytes) orelse {
-        allocator.free(bytes);
-        return null;
-    };
+    return Emoji.init(fs.map(std.Io.Threaded.global_single_threaded.io(), path) catch return null);
 }
 
 /// Reads font `index` of the file, if it has `cp`.
@@ -53,12 +49,10 @@ fn load(path: []const u8, index: c_int, cp: u21) ?*const Face {
     for (loaded.items) |font| {
         if (font.index == index and std.mem.eql(u8, font.path, path)) return null;
     }
-    const io = std.Io.Threaded.global_single_threaded.io();
-    const bytes = fs.read(io, allocator, path) catch return null;
+    const bytes = fs.map(std.Io.Threaded.global_single_threaded.io(), path) catch return null;
     const face = allocator.create(Face) catch return null;
     face.* = Face.load(bytes, index) orelse {
         allocator.destroy(face);
-        allocator.free(bytes);
         return null;
     };
     const name = allocator.dupe(u8, path) catch return null;
@@ -66,12 +60,25 @@ fn load(path: []const u8, index: c_int, cp: u21) ?*const Face {
     return if (face.glyphOf(cp) != 0) face else null;
 }
 
-fn windows(cp: u21) ?*const Face {
-    for ([_][]const u8{ "consola.ttf", "segoeui.ttf", "msyh.ttc", "YuGothM.ttc", "msgothic.ttc", "malgun.ttf", "seguisym.ttf" }) |file| {
-        var buffer: [64]u8 = undefined;
-        const path = std.fmt.bufPrint(&buffer, "C:\\Windows\\Fonts\\{s}", .{file}) catch continue;
-        if (load(path, 0, cp)) |face| return face;
-    }
+/// The fonts of a system that has the same ones everywhere, best first.
+const Fixed = struct { folder: []const u8, emoji: []const u8, text: []const []const u8 };
+
+const fixed: ?Fixed = switch (builtin.os.tag) {
+    .windows => .{
+        .folder = "C:\\Windows\\Fonts\\",
+        .emoji = "seguiemj.ttf",
+        .text = &.{ "consola.ttf", "segoeui.ttf", "msyh.ttc", "YuGothM.ttc", "msgothic.ttc", "malgun.ttf", "seguisym.ttf" },
+    },
+    .macos => .{
+        .folder = "/System/Library/Fonts/",
+        .emoji = "Apple Color Emoji.ttc",
+        .text = &.{ "Menlo.ttc", "Hiragino Sans GB.ttc", "AppleSDGothicNeo.ttc", "Apple Symbols.ttf", "Supplemental/Arial Unicode.ttf" },
+    },
+    else => null,
+};
+
+fn inFixed(comptime files: Fixed, cp: u21) ?*const Face {
+    inline for (files.text) |file| if (load(files.folder ++ file, 0, cp)) |face| return face;
     return null;
 }
 
@@ -160,4 +167,13 @@ test "a system font has Cyrillic, if one is installed" {
     const face = find(0x0436) orelse return error.SkipZigTest;
     try testing.expect(face.glyphOf(0x0436) != 0);
     try testing.expectEqual(face, find(0x0436).?);
+}
+
+test "the system's emoji are drawn, if installed" {
+    for ([_][]const u8{ "\u{1F600}", "\u{2795}" }) |sequence| {
+        const font = emoji(try std.unicode.utf8Decode(sequence)) orelse return error.SkipZigTest;
+        const image = (try font.render(testing.allocator, sequence, 32)).?;
+        defer image.deinit(testing.allocator);
+        try testing.expect(std.mem.findNone(u8, image.pixels, &.{0}) != null);
+    }
 }

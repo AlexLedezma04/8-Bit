@@ -107,7 +107,7 @@ pub const TerminalPanel = struct {
         switch (ev) {
             .key => |press| {
                 const mods = press.mods;
-                if (mods.ctrl and mods.shift and !mods.alt) switch (press.key) {
+                if (mods.ctrl and (mods.shift or press.command) and !mods.alt) switch (press.key) {
                     .char('c') => return .{ .request = self.copy(&session.grid) },
                     .char('v') => return .{ .request = .paste },
                     else => {},
@@ -123,6 +123,8 @@ pub const TerminalPanel = struct {
                     if (press.key == .enter) self.editor.closeTerminal(self.editor.terminals.active);
                     return .yes;
                 }
+                // Programs know no Command.
+                if (press.command) return .yes;
                 // A key that types text comes back as text.
                 if (!session.key(press)) return .no;
                 self.typed();

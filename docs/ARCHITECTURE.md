@@ -40,8 +40,9 @@ third_party/      vendored C dependencies (SDL3, stb_truetype)
   debug info, so about 40 MB. `zig build run` runs it.
 - `zig build --release` makes the release exe, optimized for size
   (ReleaseSmall, stripped): about 1.2 MB.
-- `zig build size` builds the Linux and Windows release exes and fails if
-  one is over 2 MiB.
+- `zig build size` builds the Linux and Windows release exes, or on a Mac
+  the Mac's, and fails if one is over 2 MiB.
+- macOS builds need a Mac with Xcode's command line tools, for the SDK.
 
 ## Dependency rules
 
@@ -252,8 +253,8 @@ third_party/      vendored C dependencies (SDL3, stb_truetype)
 ## Terminal (`terminal/`, `platform/pty.zig`, `editor/terminals.zig`)
 
 - `platform/pty.zig` starts the shell in a pseudo-terminal: `/dev/ptmx` and
-  fork with plain system calls on Linux, ConPTY on Windows, one API picked
-  at compile time. It needs no libc and no SDL, so tests run a real shell.
+  fork on Linux and macOS, ConPTY on Windows, one API picked at compile
+  time. It needs no SDL, so tests run a real shell.
   A thread reads the output and hands it to a callback. The shell gets every
   signal back at its default, even ones the editor ignores.
 - `terminal/vt.zig` is the parser, after the classic DEC state machine. Its

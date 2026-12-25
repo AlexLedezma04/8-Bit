@@ -1,5 +1,5 @@
 //! Reads PNG files that are not interlaced: 8-bit RGBA, as the app ships,
-//! and palette ones, as emoji fonts hold. No SDL.
+//! gray with alpha and palette ones, as emoji fonts hold. No SDL.
 const std = @import("std");
 
 pub const Image = struct {
@@ -45,6 +45,7 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) !Image {
     defer data.deinit(allocator);
     var depth: u8 = 8;
     var indexed = false;
+    var gray = false;
     var palette: []const u8 = "";
     var alphas: []const u8 = "";
     var at: usize = signature.len;
@@ -58,9 +59,10 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) !Image {
             height = std.mem.readInt(u32, body[4..8], .big);
             depth = body[8];
             indexed = body[9] == 3;
+            gray = body[9] == 4 and depth == 8;
             const rgba = body[9] == 6 and depth == 8;
             const small = indexed and (depth == 1 or depth == 2 or depth == 4 or depth == 8);
-            if (!(rgba or small) or body[12] != 0) return error.Unsupported;
+            if (!(rgba or gray or small) or body[12] != 0) return error.Unsupported;
         } else if (std.mem.eql(u8, kind, "PLTE")) {
             palette = body;
         } else if (std.mem.eql(u8, kind, "tRNS")) {
@@ -70,8 +72,8 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) !Image {
         } else if (std.mem.eql(u8, kind, "IEND")) break;
     }
     // Bytes of a row, and how far back the filters look.
-    const stride = if (indexed) (@as(usize, width) * depth + 7) / 8 else @as(usize, width) * 4;
-    const step: usize = if (indexed) 1 else 4;
+    const step: usize = if (indexed) 1 else if (gray) 2 else 4;
+    const stride = if (indexed) (@as(usize, width) * depth + 7) / 8 else @as(usize, width) * step;
     // Each row starts with its filter byte.
     const raw = try allocator.alloc(u8, (stride + 1) * height);
     defer allocator.free(raw);
@@ -101,18 +103,23 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) !Image {
             };
         }
     }
-    if (!indexed) return .{ .width = width, .height = height, .pixels = pixels };
+    if (!indexed and !gray) return .{ .width = width, .height = height, .pixels = pixels };
 
-    // Each number of `depth` bits picks a color of the palette.
     const colors = try allocator.alloc(u8, @as(usize, width) * height * 4);
     errdefer allocator.free(colors);
     for (0..height) |y| for (0..width) |x| {
+        const out = colors[(y * width + x) * 4 ..][0..4];
+        if (gray) {
+            const light, const alpha = pixels[y * stride + x * 2 ..][0..2].*;
+            out.* = .{ light, light, light, alpha };
+            continue;
+        }
+        // Each number of `depth` bits picks a color of the palette.
         const bit = x * depth;
         const shift: u3 = @intCast(8 - depth - bit % 8);
         const mask: u8 = @intCast((@as(u16, 1) << @intCast(depth)) - 1);
         const index: usize = (pixels[y * stride + bit / 8] >> shift) & mask;
         if (index * 3 + 3 > palette.len) return error.Unsupported;
-        const out = colors[(y * width + x) * 4 ..][0..4];
         out[0..3].* = palette[index * 3 ..][0..3].*;
         out[3] = if (index < alphas.len) alphas[index] else 255;
     };
@@ -164,6 +171,16 @@ test "a palette picture, with its alpha" {
     const image = try decode(testing.allocator, file);
     defer image.deinit(testing.allocator);
     try testing.expectEqualSlices(u8, &.{ 255, 0, 0, 255, 0, 255, 0, 128, 0, 0, 255, 255 }, image.pixels);
+}
+
+test "a gray picture, with its alpha" {
+    const file = "\x89PNG\r\n\x1a\n" ++
+        "\x00\x00\x00\x0dIHDR\x00\x00\x00\x02\x00\x00\x00\x01\x08\x04\x00\x00\x00crc." ++
+        "\x00\x00\x00\x10IDAT\x78\x01\x01\x05\x00\xfa\xff\x00\x40\xff\x80\x10\x05\x12\x01\xd0crc." ++
+        "\x00\x00\x00\x00IENDcrc.";
+    const image = try decode(testing.allocator, file);
+    defer image.deinit(testing.allocator);
+    try testing.expectEqualSlices(u8, &.{ 64, 64, 64, 255, 128, 128, 128, 16 }, image.pixels);
 }
 
 test "shrink averages what each pixel covers, by alpha" {

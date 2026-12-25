@@ -46,7 +46,8 @@ pub const Key = enum(u8) {
     }
 };
 
-pub const KeyPress = struct { key: Key, mods: Mods = .{} };
+/// `command` is the Mac's Command, which is Ctrl in `mods` too.
+pub const KeyPress = struct { key: Key, mods: Mods = .{}, command: bool = false };
 
 pub const MouseButton = enum { left, middle, right };
 

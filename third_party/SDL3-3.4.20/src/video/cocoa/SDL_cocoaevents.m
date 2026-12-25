@@ -96,6 +96,11 @@ static void Cocoa_DispatchEvent(NSEvent *theEvent)
 // processes (such as CEF) that are passed down to NSApp.
 - (void)sendEvent:(NSEvent *)theEvent
 {
+    // 8-Bit: a key the menu takes is not the editor's too.
+    if ([theEvent type] == NSEventTypeKeyDown && [[NSApp mainMenu] performKeyEquivalent:theEvent]) {
+        return;
+    }
+
     if (s_bShouldHandleEventsInSDLApplication) {
         Cocoa_DispatchEvent(theEvent);
     }
@@ -146,7 +151,6 @@ static void Cocoa_DispatchEvent(NSEvent *theEvent)
                         change:(NSDictionary *)change
                        context:(void *)context;
 - (BOOL)applicationSupportsSecureRestorableState:(NSApplication *)app;
-- (IBAction)menu:(id)sender;
 @end
 
 @implementation SDL3AppDelegate : NSObject
@@ -373,13 +377,6 @@ static void Cocoa_DispatchEvent(NSEvent *theEvent)
     return YES;
 }
 
-- (IBAction)menu:(id)sender
-{
-    SDL_TrayEntry *entry = [[sender representedObject] pointerValue];
-
-    SDL_ClickTrayEntry(entry);
-}
-
 @end
 
 static SDL3AppDelegate *appDelegate = nil;
@@ -459,7 +456,7 @@ static void CreateApplicationMenus(void)
 
     [appleMenu addItem:[NSMenuItem separatorItem]];
 
-    [appleMenu addItemWithTitle:@"Preferences…" action:nil keyEquivalent:@","];
+    [appleMenu addItemWithTitle:@"Preferences…" action:nil keyEquivalent:@""]; // 8-Bit: the editor binds ","
 
     [appleMenu addItem:[NSMenuItem separatorItem]];
 
@@ -482,7 +479,7 @@ static void CreateApplicationMenus(void)
     [appleMenu addItem:[NSMenuItem separatorItem]];
 
     title = [@"Quit " stringByAppendingString:appName];
-    [appleMenu addItemWithTitle:title action:@selector(terminate:) keyEquivalent:@"q"];
+    [appleMenu addItemWithTitle:title action:@selector(terminate:) keyEquivalent:@""]; // 8-Bit: the editor binds "q"
 
     // Put menu into the menubar
     menuItem = [[NSMenuItem alloc] initWithTitle:@"" action:nil keyEquivalent:@""];
@@ -496,7 +493,7 @@ static void CreateApplicationMenus(void)
     windowMenu = [[NSMenu alloc] initWithTitle:@"Window"];
 
     // Add menu items
-    [windowMenu addItemWithTitle:@"Close" action:@selector(performClose:) keyEquivalent:@"w"];
+    [windowMenu addItemWithTitle:@"Close" action:@selector(performClose:) keyEquivalent:@""]; // 8-Bit: the editor binds "w"
 
     [windowMenu addItemWithTitle:@"Minimize" action:@selector(performMiniaturize:) keyEquivalent:@"m"];
 

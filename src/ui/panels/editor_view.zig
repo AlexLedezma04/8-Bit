@@ -24,6 +24,7 @@ const scrollbar_zig = @import("../widgets/scrollbar.zig");
 const Scrollbar = scrollbar_zig.Scrollbar;
 const Minimap = @import("../widgets/minimap.zig").Minimap;
 const commands = @import("../../editor/commands.zig");
+const ctrl_name = @import("../../editor/keymap.zig").ctrl_name;
 const Color = @import("../theme.zig").Color;
 const Event = @import("../../platform/event.zig").Event;
 const diff = @import("../../git/diff.zig");
@@ -279,9 +280,9 @@ pub const EditorView = struct {
         const selected = doc.cursor.selection().len() > 0;
         self.actions = &edit_actions;
         self.menu.open(&.{
-            .{ .label = "Copy", .shortcut = "Ctrl+C", .enabled = selected },
-            .{ .label = "Cut", .shortcut = "Ctrl+X", .enabled = selected and !doc.read_only },
-            .{ .label = "Paste", .shortcut = "Ctrl+V", .enabled = !doc.read_only },
+            .{ .label = "Copy", .shortcut = ctrl_name ++ "+C", .enabled = selected },
+            .{ .label = "Cut", .shortcut = ctrl_name ++ "+X", .enabled = selected and !doc.read_only },
+            .{ .label = "Paste", .shortcut = ctrl_name ++ "+V", .enabled = !doc.read_only },
         }, x, y, .of(EditorView, self));
         return .yes;
     }
@@ -292,8 +293,8 @@ pub const EditorView = struct {
         self.menu.open(&.{
             .{ .label = "Previous Change", .shortcut = "Shift+F7" },
             .{ .label = "Next Change", .shortcut = "F7" },
-            .{ .label = "Show Diff", .shortcut = "Ctrl+Alt+D" },
-            .{ .label = "Revert", .shortcut = "Ctrl+Alt+Z" },
+            .{ .label = "Show Diff", .shortcut = ctrl_name ++ "+Alt+D" },
+            .{ .label = "Revert", .shortcut = ctrl_name ++ "+Alt+Z" },
         }, x, y, .of(EditorView, self));
         return .yes;
     }

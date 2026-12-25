@@ -10,6 +10,14 @@ pub fn read(io: Io, allocator: std.mem.Allocator, path: []const u8) ![:0]u8 {
     return Io.Dir.cwd().readFileAllocOptions(io, path, allocator, .unlimited, .of(u8), 0);
 }
 
+/// The bytes of a file, read by the system only where they are used. For
+/// files that stay open until the program ends.
+pub fn map(io: Io, path: []const u8) ![]const u8 {
+    const file = try Io.Dir.cwd().openFile(io, path, .{});
+    const mapped = try file.createMemoryMap(io, .{ .len = @intCast((try file.stat(io)).size), .protection = .{ .read = true }, .populate = false });
+    return mapped.memory;
+}
+
 /// Writes `parts` one after another to a temporary file next to `path`, then
 /// renames it over `path`, so a crash never leaves half a file. An existing
 /// file keeps its permissions. Missing folders are created.

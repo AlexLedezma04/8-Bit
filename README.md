@@ -22,10 +22,10 @@
 - **Other scripts**: Cyrillic, Greek, Chinese, Japanese, Korean and more, drawn
   with the fonts installed on your system (fontconfig on Linux).
   Emoji are in color if a color emoji font is installed (on Debian and Ubuntu:
-  `fonts-noto-color-emoji`; Windows has one).
+  `fonts-noto-color-emoji`; Windows and macOS have one).
 - **File tree** for the open folder.
 - **Themes**: dark and light included, or write your own.
-- **Windows and Linux**, x86_64 and ARM64, X11 and Wayland.
+- **Windows, Linux and macOS** (15 or later), x86_64 and ARM64, X11 and Wayland.
 
 ## Supported languages
 
@@ -137,6 +137,9 @@ To add another, see [docs/GRAMMARS.md](docs/GRAMMARS.md).
 
 ## Keys
 
+On a Mac, `Cmd` works as `Ctrl`, and `Alt` is the left `Option`; the right one types characters.
+In the terminal, `Cmd+C` and `Cmd+V` copy and paste.
+
 ### Files and app
 
 | Keys | Action |
@@ -240,7 +243,7 @@ All of these can be changed in `keymap.zon` (see below).
 
 ## Configuration
 
-8-Bit reads its files from `~/.config/8-bit` on Linux (or `$XDG_CONFIG_HOME/8-bit`)
+8-Bit reads its files from `~/.config/8-bit` on Linux and macOS (or `$XDG_CONFIG_HOME/8-bit`)
 and `%APPDATA%\8-bit` on Windows. Press Ctrl+, to open the settings.
 
 | File or folder | What it does |

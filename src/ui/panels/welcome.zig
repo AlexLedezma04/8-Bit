@@ -4,6 +4,7 @@
 const std = @import("std");
 const Editor = @import("../../editor/editor.zig").Editor;
 const commands = @import("../../editor/commands.zig");
+const ctrl_name = @import("../../editor/keymap.zig").ctrl_name;
 const fs = @import("../../platform/fs.zig");
 const layout = @import("../layout.zig");
 const Rect = layout.Rect;
@@ -20,14 +21,14 @@ const Event = @import("../../platform/event.zig").Event;
 const Action = struct { label: []const u8, shortcut: []const u8, command: commands.Command };
 
 const welcome_actions = [_]Action{
-    .{ .label = "Open Folder...", .shortcut = "Ctrl+Shift+O", .command = .open_folder },
-    .{ .label = "Open File...", .shortcut = "Ctrl+O", .command = .open },
+    .{ .label = "Open Folder...", .shortcut = ctrl_name ++ "+Shift+O", .command = .open_folder },
+    .{ .label = "Open File...", .shortcut = ctrl_name ++ "+O", .command = .open },
 };
 
 const folder_actions = [_]Action{
-    .{ .label = "New File", .shortcut = "Ctrl+N", .command = .new_file },
-    .{ .label = "Open File...", .shortcut = "Ctrl+O", .command = .open },
-    .{ .label = "Close Folder", .shortcut = "Ctrl+Shift+W", .command = .close_folder },
+    .{ .label = "New File", .shortcut = ctrl_name ++ "+N", .command = .new_file },
+    .{ .label = "Open File...", .shortcut = ctrl_name ++ "+O", .command = .open },
+    .{ .label = "Close Folder", .shortcut = ctrl_name ++ "+Shift+W", .command = .close_folder },
 };
 
 const max_actions = @max(welcome_actions.len, folder_actions.len);

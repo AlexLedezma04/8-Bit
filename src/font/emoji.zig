@@ -1,6 +1,6 @@
-//! A color emoji font: PNG pictures (CBDT, as Noto Color Emoji) or colored
-//! layers of outlines (COLR version 0, as Segoe UI Emoji). stb reads
-//! neither, so the tables are read here. SDL-free.
+//! A color emoji font: PNG pictures (CBDT, as Noto Color Emoji, or sbix, as
+//! Apple Color Emoji) or colored layers of outlines (COLR version 0, as
+//! Segoe UI Emoji). stb reads none, so the tables are read here. SDL-free.
 const std = @import("std");
 const png = @import("../platform/png.zig");
 const Face = @import("truetype.zig").Face;
@@ -12,6 +12,8 @@ pub const Emoji = struct {
     groups: []const u8,
     kind: union(enum) {
         pictures: struct { index: usize, data: usize },
+        /// Where the sbix table starts.
+        sized: usize,
         layers: struct { colr: usize, cpal: usize, face: Face },
     },
 
@@ -30,6 +32,7 @@ pub const Emoji = struct {
             const data = table(bytes, "CBDT") orelse return null;
             return .{ .bytes = bytes, .groups = groups, .kind = .{ .pictures = .{ .index = index, .data = data } } };
         }
+        if (table(bytes, "sbix")) |sbix| return .{ .bytes = bytes, .groups = groups, .kind = .{ .sized = sbix } };
         const colr = table(bytes, "COLR") orelse return null;
         const cpal = table(bytes, "CPAL") orelse return null;
         const face = Face.load(bytes, 0) orelse return null;
@@ -123,16 +126,31 @@ pub const Emoji = struct {
         const glyph = self.glyphFor(sequence);
         if (glyph == 0) return null;
         switch (self.kind) {
-            .pictures => |at| {
-                const file = self.picture(at.index, at.data, glyph) orelse return null;
-                const full = try png.decode(allocator, file);
-                defer full.deinit(allocator);
-                const longest = @max(full.width, full.height);
-                if (longest == 0) return null;
-                return try full.shrink(allocator, @max(1, full.width * size / longest), @max(1, full.height * size / longest));
-            },
+            .pictures => |at| return shrunk(allocator, self.picture(at.index, at.data, glyph) orelse return null, size),
+            .sized => |sbix| return shrunk(allocator, self.largest(sbix, glyph) orelse return null, size),
             .layers => |at| return self.compose(allocator, at.colr, at.cpal, &at.face, glyph, size),
         }
+    }
+
+    /// A PNG file at most `size` pixels wide and high.
+    fn shrunk(allocator: std.mem.Allocator, file: []const u8, size: u32) !?png.Image {
+        const full = try png.decode(allocator, file);
+        defer full.deinit(allocator);
+        const longest = @max(full.width, full.height);
+        if (longest == 0) return null;
+        return try full.shrink(allocator, @max(1, full.width * size / longest), @max(1, full.height * size / longest));
+    }
+
+    /// The PNG file of `glyph` in the last set of an sbix table, the largest.
+    fn largest(self: *const Emoji, sbix: usize, glyph: u16) ?[]const u8 {
+        const b = self.bytes;
+        const sets = int(u32, b, sbix + 4) orelse return null;
+        const set = sbix + (int(u32, b, sbix + 4 + 4 * @as(usize, sets)) orelse return null);
+        const start = set + (int(u32, b, set + 4 + 4 * @as(usize, glyph)) orelse return null);
+        const end = set + (int(u32, b, set + 8 + 4 * @as(usize, glyph)) orelse return null);
+        // Four bytes of position, then the kind of picture.
+        if (start + 8 > end or end > b.len or !std.mem.eql(u8, b[start + 4 ..][0..4], "png ")) return null;
+        return b[start + 8 .. end];
     }
 
     /// The PNG file of `glyph`, from the first set of sizes. Reads index
@@ -208,10 +226,11 @@ pub const Emoji = struct {
         return .{ .width = size, .height = size, .pixels = pixels };
     }
 
-    /// Where a table of the font starts.
+    /// Where a table of the font starts; of a file with several, the first.
     fn table(bytes: []const u8, tag: *const [4]u8) ?usize {
-        for (0..int(u16, bytes, 4) orelse return null) |i| {
-            const at = 12 + 16 * i;
+        const font: usize = if (std.mem.startsWith(u8, bytes, "ttcf")) int(u32, bytes, 12) orelse return null else 0;
+        for (0..int(u16, bytes, font + 4) orelse return null) |i| {
+            const at = font + 12 + 16 * i;
             if (at + 16 > bytes.len) return null;
             if (std.mem.eql(u8, bytes[at..][0..4], tag)) return @as(usize, int(u32, bytes, at + 8) orelse return null);
         }

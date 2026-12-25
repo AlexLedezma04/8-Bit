@@ -9,6 +9,7 @@ const Editor = editor_zig.Editor;
 const PromptKind = editor_zig.PromptKind;
 const Request = editor_zig.Request;
 const fs = @import("../../platform/fs.zig");
+const ctrl_name = @import("../../editor/keymap.zig").ctrl_name;
 const layout = @import("../layout.zig");
 const Rect = layout.Rect;
 const Metrics = layout.Metrics;
@@ -278,11 +279,11 @@ pub const FileTree = struct {
         self.menu.open(&.{
             .{ .label = "New File", .shortcut = "N" },
             .{ .label = "New Folder", .shortcut = "Shift+N" },
-            .{ .label = "Copy", .shortcut = "Ctrl+C", .enabled = on_entry },
-            .{ .label = "Cut", .shortcut = "Ctrl+X", .enabled = on_entry },
-            .{ .label = "Paste", .shortcut = "Ctrl+V", .enabled = self.clip != null },
+            .{ .label = "Copy", .shortcut = ctrl_name ++ "+C", .enabled = on_entry },
+            .{ .label = "Cut", .shortcut = ctrl_name ++ "+X", .enabled = on_entry },
+            .{ .label = "Paste", .shortcut = ctrl_name ++ "+V", .enabled = self.clip != null },
             .{ .label = "Delete", .shortcut = "Delete", .enabled = on_entry },
-            .{ .label = "Close Folder", .shortcut = "Ctrl+Shift+W" },
+            .{ .label = "Close Folder", .shortcut = ctrl_name ++ "+Shift+W" },
         }, x, y, .of(FileTree, self));
     }
 
