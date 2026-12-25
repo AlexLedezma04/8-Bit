@@ -3,28 +3,26 @@
 //! discard a whole file.
 const std = @import("std");
 
-/// The arguments that print what `parse` reads.
-pub const args = [_][]const u8{ "status", "--porcelain=v1", "-z", "--branch", "--ignored" };
+/// The arguments that print what `parse` reads: every file on its own, and
+/// a renamed one as a deleted and a new file. Ignored folders stay whole.
+pub const args = [_][]const u8{ "status", "--porcelain=v1", "-z", "--branch", "--no-renames", "--untracked-files=all", "--ignored=matching" };
 
-pub fn stageArgs(path: []const u8) [3][]const u8 {
-    return .{ "add", "--", path };
-}
-
-pub fn unstageArgs(path: []const u8) [4][]const u8 {
-    return .{ "reset", "-q", "--", path };
-}
+/// The paths of the files go after these.
+pub const stage = [_][]const u8{ "add", "--" };
+pub const unstage = [_][]const u8{ "reset", "-q", "--" };
 
 /// Every change, untracked files too.
 pub const stage_all = [_][]const u8{ "add", "-A" };
 pub const unstage_all = [_][]const u8{ "reset", "-q" };
 
-/// Throws away the work tree changes of a file. An untracked file is deleted.
+/// Makes a file what it is at HEAD, staged or not. A new file is deleted.
 pub fn discardArgs(entry: Entry) [4][]const u8 {
     if (entry.index == '?') return .{ "clean", "-fdq", "--", entry.path };
-    return .{ "checkout", "-q", "--", entry.path };
+    if (entry.index == 'A' and entry.kind() != .conflict) return .{ "rm", "-fq", "--", entry.path };
+    return .{ "checkout", "HEAD", "--", entry.path };
 }
 
-pub const Kind = enum { modified, added, deleted, renamed, untracked, ignored, conflict };
+pub const Kind = enum { modified, added, deleted, untracked, ignored, conflict };
 
 /// The letter shown next to a file.
 pub fn letter(kind: Kind) u8 {
@@ -32,7 +30,6 @@ pub fn letter(kind: Kind) u8 {
         .modified => 'M',
         .added => 'A',
         .deleted => 'D',
-        .renamed => 'R',
         .untracked => 'U',
         .ignored => 'I',
         .conflict => 'C',
@@ -44,7 +41,6 @@ fn kindOf(column: u8) Kind {
     return switch (column) {
         'A' => .added,
         'D' => .deleted,
-        'R', 'C' => .renamed,
         '?' => .untracked,
         '!' => .ignored,
         'U' => .conflict,
@@ -53,35 +49,29 @@ fn kindOf(column: u8) Kind {
 }
 
 pub const Entry = struct {
-    /// Relative to the root of the repository, with `/`. An untracked or
-    /// ignored folder is one entry that ends with `/`.
+    /// Relative to the root of the repository, with `/`. An ignored folder
+    /// is one entry that ends with `/`.
     path: []const u8,
     /// The index column and the work tree column of `git status`.
     index: u8,
     work: u8,
 
-    /// It has changes in the index ("Staged").
+    /// The next commit has changes of it.
     pub fn isStaged(self: Entry) bool {
         return self.index != ' ' and self.index != '?' and self.index != '!';
     }
 
-    /// It has changes in the work tree ("Changes"). Untracked files count.
-    pub fn isChanged(self: Entry) bool {
-        return self.work != ' ' and self.index != '!';
+    /// It has changes that the next commit lacks.
+    pub fn isUnstaged(self: Entry) bool {
+        return self.work != ' ' and self.work != '!';
     }
 
-    pub fn stagedKind(self: Entry) Kind {
-        return kindOf(self.index);
-    }
-
-    pub fn changedKind(self: Entry) Kind {
-        return kindOf(self.work);
-    }
-
-    /// What the file tree shows: the work tree change, else the staged one.
+    /// How the file differs from HEAD.
     pub fn kind(self: Entry) Kind {
-        if (self.index == 'U' or self.work == 'U' or (self.index == self.work and (self.index == 'A' or self.index == 'D'))) return .conflict;
-        return kindOf(if (self.work != ' ') self.work else self.index);
+        if (self.index == 'U' or self.work == 'U' or (self.index == 'A' and self.work == 'A')) return .conflict;
+        // A new file that was changed again is still new.
+        const new = self.index == 'A' and self.work != 'D';
+        return kindOf(if (new or self.work == ' ') self.index else self.work);
     }
 };
 
@@ -103,8 +93,6 @@ pub const Status = struct {
             }
             if (record.len < 4) continue;
             try list.append(allocator, .{ .path = record[3..], .index = record[0], .work = record[1] });
-            // A rename is followed by the old name.
-            if (record[0] == 'R' or record[0] == 'C') _ = records.next();
         }
         std.mem.sort(Entry, list.items, {}, byPath);
         status.entries = try list.toOwnedSlice(allocator);
@@ -129,7 +117,7 @@ pub const Status = struct {
         return std.mem.order(u8, path, entry.path);
     }
 
-    /// The entry of a file, or of the untracked or ignored folder it is in.
+    /// The entry of a file, or of the ignored folder it is in.
     pub fn find(self: Status, path: []const u8) ?Entry {
         if (self.exact(path)) |entry| return entry;
         var end: usize = 0;
@@ -164,29 +152,25 @@ fn branchName(line: []const u8) []const u8 {
 const testing = std.testing;
 
 test "parse reads the branch and every entry, sorted" {
-    const out = "## main...origin/main [ahead 1]\x00 M src/b.zig\x00R  new.zig\x00old.zig\x00?? dir/\x00!! zig-out/\x00A  a.txt\x00MM both.txt\x00";
+    const out = "## main...origin/main [ahead 1]\x00 M src/b.zig\x00?? dir/y.txt\x00!! zig-out/\x00A  a.txt\x00MM both.txt\x00";
     const status = try Status.parse(testing.allocator, out);
     defer status.deinit(testing.allocator);
     try testing.expectEqualStrings("main", status.branch);
-    try testing.expectEqual(@as(usize, 6), status.entries.len);
+    try testing.expectEqual(@as(usize, 5), status.entries.len);
     try testing.expectEqualStrings("a.txt", status.entries[0].path);
-    try testing.expectEqualStrings("new.zig", status.entries[3].path);
+    try testing.expectEqualStrings("src/b.zig", status.entries[3].path);
 
     const both = status.find("both.txt").?;
-    try testing.expect(both.isStaged() and both.isChanged());
-    try testing.expectEqual(Kind.modified, both.kind());
+    try testing.expect(both.isStaged() and both.isUnstaged());
     const added = status.find("a.txt").?;
-    try testing.expect(added.isStaged() and !added.isChanged());
-    try testing.expectEqual(Kind.added, added.kind());
-    try testing.expectEqual(Kind.renamed, status.find("new.zig").?.stagedKind());
-    try testing.expectEqual(@as(?Entry, null), status.find("old.zig"));
+    try testing.expect(added.isStaged() and !added.isUnstaged());
+    const untracked = status.find("dir/y.txt").?;
+    try testing.expect(!untracked.isStaged() and untracked.isUnstaged());
+    try testing.expectEqual(@as(?Entry, null), status.find("dir/z.txt"));
 
-    // Files inside an untracked or ignored folder.
-    const untracked = status.find("dir/x/y.txt").?;
-    try testing.expectEqual(Kind.untracked, untracked.kind());
-    try testing.expect(!untracked.isStaged() and untracked.isChanged());
+    // A file inside an ignored folder.
     try testing.expectEqual(Kind.ignored, status.find("zig-out/bin/8-bit").?.kind());
-    try testing.expect(!status.find("zig-out/").?.isChanged());
+    try testing.expect(!status.find("zig-out/").?.isUnstaged());
 
     try testing.expect(status.changedInside("src"));
     try testing.expect(status.changedInside("dir"));
@@ -201,12 +185,16 @@ test "branch names" {
     try testing.expectEqualStrings("x", branchName("x [gone]"));
 }
 
-test "conflicts, deletes and the discard command" {
-    const status = try Status.parse(testing.allocator, "UU c.txt\x00 D d.txt\x00?? n.txt\x00");
-    defer status.deinit(testing.allocator);
-    try testing.expectEqual(Kind.conflict, status.find("c.txt").?.kind());
-    try testing.expectEqual(Kind.deleted, status.find("d.txt").?.kind());
-    try testing.expectEqualStrings("checkout", discardArgs(status.find("d.txt").?)[0]);
-    try testing.expectEqualStrings("clean", discardArgs(status.find("n.txt").?)[0]);
-    try testing.expectEqual('U', letter(status.find("n.txt").?.changedKind()));
+test "the kind of a file, staged or not, and the command that discards it" {
+    for ([_]struct { *const [2]u8, Kind, []const u8 }{
+        .{ " M", .modified, "checkout" }, .{ "M ", .modified, "checkout" }, .{ "MM", .modified, "checkout" },
+        .{ " D", .deleted, "checkout" },  .{ "D ", .deleted, "checkout" },  .{ "MD", .deleted, "checkout" },
+        .{ "??", .untracked, "clean" },   .{ "A ", .added, "rm" },          .{ "AM", .added, "rm" },
+        .{ "AD", .deleted, "rm" },        .{ "UU", .conflict, "checkout" }, .{ "AA", .conflict, "checkout" },
+    }) |case| {
+        const columns, const kind, const command = case;
+        const entry: Entry = .{ .path = "f", .index = columns[0], .work = columns[1] };
+        try testing.expectEqual(kind, entry.kind());
+        try testing.expectEqualStrings(command, discardArgs(entry)[0]);
+    }
 }

@@ -13,7 +13,7 @@
 - **Panes and tabs**: split right or down, move between panes, many files open.
 - **Syntax highlighting**: 97 languages (full list below), each one a small
   data file. Add your own without touching the code.
-- **Git built in**: status, commit and amend, change markers in the gutter,
+- **Git built in**: new, edited and deleted files, commit and amend, change markers in the gutter,
   next and previous change, peek and revert a change, blame, file history.
   Uses your `git` program; everything else works without it.
 - **Terminal built in**: a real pty terminal inside the window, with
@@ -218,6 +218,8 @@ To add another, see [docs/GRAMMARS.md](docs/GRAMMARS.md).
 
 | Keys | Action |
 |---|---|
+| `S` / `U` in the git panel | Stage / unstage a file, or all files of a title |
+| `Delete` in the git panel | Discard the changes to a file |
 | `Ctrl+Enter` | Commit |
 | `Ctrl+Shift+Enter` | Amend the last commit |
 | `Alt+D` | Show changes |

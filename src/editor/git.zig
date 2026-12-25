@@ -46,8 +46,8 @@ pub const Action = struct {
 
 /// What a diff view compares.
 pub const Source = union(enum) {
-    /// The index and HEAD, of a path relative to the root.
-    staged: []const u8,
+    /// The text at HEAD of a deleted file, by its path relative to the root.
+    deleted: []const u8,
     /// A commit and its parent, by hash.
     commit: []const u8,
 };
@@ -122,9 +122,9 @@ pub const Job = struct {
     fn makeDiff(self: *Job, source: Source) !void {
         const arena = self.arena.allocator();
         switch (source) {
-            .staged => |path| {
-                try self.addFile(null, try self.show("HEAD", path), try self.show("", path));
-                self.title = try std.fmt.allocPrint(arena, "{s} (staged)", .{std.fs.path.basename(path)});
+            .deleted => |path| {
+                try self.addFile(null, try self.show("HEAD", path), "");
+                self.title = try std.fmt.allocPrint(arena, "{s} (deleted)", .{std.fs.path.basename(path)});
                 self.like = path;
             },
             .commit => |hash| {
@@ -368,12 +368,11 @@ pub const Git = struct {
         _ = self.start(.{ .action = action }, self.root.?, args);
     }
 
-    pub fn stage(self: *Git, entry: Entry) void {
-        self.act(.{}, &status_zig.stageArgs(entry.path));
-    }
-
-    pub fn unstage(self: *Git, entry: Entry) void {
-        self.act(.{}, &status_zig.unstageArgs(entry.path));
+    /// Runs `status.stage` or `status.unstage` for the files.
+    pub fn actOn(self: *Git, command: []const []const u8, paths: []const []const u8) void {
+        const args = std.mem.concat(self.allocator, []const u8, &.{ command, paths }) catch return;
+        defer self.allocator.free(args);
+        self.act(.{}, args);
     }
 
     pub fn stageAll(self: *Git) void {
@@ -455,7 +454,9 @@ pub const Git = struct {
         defer self.allocator.free(joined);
         std.mem.replaceScalar(u8, joined, '/', std.fs.path.sep);
         editor_.open(joined);
-        editor_.tab().compare = true;
+        // It may not open, like a folder that is a repository of its own.
+        const tab = editor_.tab();
+        if (std.mem.eql(u8, tab.file.path orelse "", joined)) tab.compare = true;
     }
 
     /// Asks for the HEAD text of an open file.

@@ -212,6 +212,9 @@ third_party/      vendored C dependencies (SDL3, stb_truetype)
   `git` setting; when it is missing, git features hide and one message says why.
 - `git/status.zig`, `git/log.zig` know the commands and read their output:
   `status --porcelain=v1 -z`, `log`, `branch`, `blame --porcelain`.
+- The panel's Changes page has three sections: New, Edited and Deleted. A
+  file is in one of them, by how it differs from HEAD (`Entry.kind`); a
+  renamed file is a deleted and a new one. A check marks what is staged.
 - `git/diff.zig` is the one line diff (Myers, at most 1000 edits, else one
   hunk) and the unified diff made from it. Gutter markers and diff views use it.
 - `editor/git.zig` runs each git command as a `Job` on a thread of its own;
@@ -235,8 +238,8 @@ third_party/      vendored C dependencies (SDL3, stb_truetype)
   tab (`Tab.compare`): the left half of the text area draws the text at HEAD,
   its removed and changed lines red, from the old line beside the top line
   (`diff.oldLine`); the right half is the file, editable, its new lines
-  green. Both follow the tracking hunks. Staged files and commits are
-  unified diff views.
+  green. Both follow the tracking hunks. Deleted files and commits
+  are unified diff views, which cannot be edited.
 - The sidebar has the file tree and the git panel; each dock switches its
   panels with the tabs widget. Outside a repository the Git tab is hidden.
 - Every `Git.refresh` looks for the repository again, so one made, deleted

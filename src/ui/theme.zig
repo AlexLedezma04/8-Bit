@@ -69,7 +69,7 @@ pub const Theme = struct {
     /// The color of a file with this git status.
     pub fn gitColor(self: *const Theme, kind: GitKind) Color {
         return switch (kind) {
-            .modified, .renamed => self.git_changed,
+            .modified => self.git_changed,
             .added => self.git_added,
             .deleted => self.git_removed,
             .untracked, .conflict => self.git_untracked,

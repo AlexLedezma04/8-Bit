@@ -1,8 +1,11 @@
 //! The git panel of the sidebar, with three pages picked from its tab bar
-//! or with Tab. Changes: the staged and the changed files, under titles
-//! that a click or Enter collapses; Enter opens a diff, `s` stages, `u` unstages (on a section title: all of it), Delete
-//! discards, `c` writes a commit. History: the commits, a page at a time
-//! while you scroll; Enter opens one. Branches: Enter switches, `n` creates.
+//! or with Tab. Changes: the new, the edited and the deleted files, under
+//! titles that a click or Enter collapses. Enter opens a file beside its
+//! text at HEAD, or shows the text of a deleted one; `s` stages, `u`
+//! unstages (on a title: all of its files, with Shift every file), Delete
+//! discards, `c` writes a commit. A check marks what is staged, a dot what
+//! is in part. History: the commits, a page at a time while you scroll;
+//! Enter opens one. Branches: Enter switches, `n` creates.
 const std = @import("std");
 const editor_zig = @import("../../editor/editor.zig");
 const Editor = editor_zig.Editor;
@@ -27,7 +30,29 @@ const Event = event.Event;
 /// Load the next page of history this many rows before the end.
 const history_ahead = 20;
 
-const Section = enum { staged, changes };
+const Section = enum {
+    new,
+    edited,
+    deleted,
+
+    /// Null for an ignored file, which is not listed.
+    fn of(entry: Entry) ?Section {
+        return switch (entry.kind()) {
+            .added, .untracked => .new,
+            .modified, .conflict => .edited,
+            .deleted => .deleted,
+            .ignored => null,
+        };
+    }
+
+    fn title(self: Section) []const u8 {
+        return switch (self) {
+            .new => "New",
+            .edited => "Edited",
+            .deleted => "Deleted",
+        };
+    }
+};
 
 /// A row of the changes page: a section title, or a file in it.
 const Item = struct { section: Section, entry: ?Entry };
@@ -36,11 +61,10 @@ pub const GitPanel = struct {
     editor: *Editor,
     prompt: *Prompt,
     lists: [std.enums.values(Page).len]List = @splat(.{}),
-    /// Indexes into the status entries of each section.
-    staged: std.ArrayList(u32) = .empty,
-    changed: std.ArrayList(u32) = .empty,
-    /// Sections whose files are hidden, by `Section`.
-    collapsed: [2]bool = .{ false, false },
+    /// The files of each section.
+    files: std.EnumArray(Section, std.ArrayList(Entry)) = .initFill(.empty),
+    /// Sections whose files are hidden.
+    collapsed: std.EnumSet(Section) = .empty,
     /// The file that Discard asks about.
     discarding: ?Entry = null,
     discard_path: std.ArrayList(u8) = .empty,
@@ -48,8 +72,7 @@ pub const GitPanel = struct {
 
     pub fn deinit(self: *GitPanel) void {
         const allocator = self.editor.allocator;
-        self.staged.deinit(allocator);
-        self.changed.deinit(allocator);
+        for (&self.files.values) |*files| files.deinit(allocator);
         self.discard_path.deinit(allocator);
     }
 
@@ -76,39 +99,43 @@ pub const GitPanel = struct {
         }
     }
 
-    /// Splits the status into its two sections.
+    /// Splits the status into its sections.
     fn sync(self: *GitPanel) void {
-        const allocator = self.editor.allocator;
-        self.staged.clearRetainingCapacity();
-        self.changed.clearRetainingCapacity();
-        for (self.editor.git.status.entries, 0..) |entry, i| {
-            if (entry.isStaged()) self.staged.append(allocator, @intCast(i)) catch {};
-            if (entry.isChanged()) self.changed.append(allocator, @intCast(i)) catch {};
+        for (&self.files.values) |*files| files.clearRetainingCapacity();
+        for (self.editor.git.status.entries) |entry| {
+            const section = Section.of(entry) orelse continue;
+            self.files.getPtr(section).append(self.editor.allocator, entry) catch {};
         }
     }
 
     /// The files of a section that are listed: none while it is collapsed.
-    fn shown(self: *const GitPanel, section: Section) []const u32 {
-        if (self.collapsed[@backingInt(section)]) return &.{};
-        return if (section == .staged) self.staged.items else self.changed.items;
+    fn shown(self: *const GitPanel, section: Section) []const Entry {
+        return if (self.collapsed.contains(section)) &.{} else self.files.get(section).items;
     }
 
     fn count(self: *const GitPanel) usize {
         const git = &self.editor.git;
         return switch (self.page()) {
-            .changes => self.shown(.staged).len + self.shown(.changes).len + 2,
+            .changes => {
+                var rows: usize = 0;
+                for (std.enums.values(Section)) |section| rows += 1 + self.shown(section).len;
+                return rows;
+            },
             .history => git.history.commits.items.len,
             .branches => git.branches.items.len,
         };
     }
 
+    /// The row `index` of the changes page, which must be less than `count`.
     fn itemAt(self: *const GitPanel, index: usize) Item {
-        const entries = self.editor.git.status.entries;
-        const staged = self.shown(.staged);
-        if (index == 0) return .{ .section = .staged, .entry = null };
-        if (index <= staged.len) return .{ .section = .staged, .entry = entries[staged[index - 1]] };
-        if (index == staged.len + 1) return .{ .section = .changes, .entry = null };
-        return .{ .section = .changes, .entry = entries[self.shown(.changes)[index - staged.len - 2]] };
+        var rest = index;
+        for (std.enums.values(Section)) |section| {
+            const files = self.shown(section);
+            if (rest == 0) return .{ .section = section, .entry = null };
+            if (rest <= files.len) return .{ .section = section, .entry = files[rest - 1] };
+            rest -= 1 + files.len;
+        }
+        unreachable;
     }
 
     /// The tab bar of the pages, and the list below it.
@@ -177,16 +204,11 @@ pub const GitPanel = struct {
             .changes => {
                 const item = self.itemAt(@min(self.list().selected, self.count() - 1));
                 switch (press.key) {
-                    .char('s') => if (shift or (item.entry == null and item.section == .changes)) git.stageAll() else if (item.entry) |entry| {
-                        if (item.section == .changes) git.stage(entry);
-                    },
-                    .char('u') => if (shift or (item.entry == null and item.section == .staged)) git.unstageAll() else if (item.entry) |entry| {
-                        if (item.section == .staged) git.unstage(entry);
-                    },
+                    .char('s') => if (shift) git.stageAll() else self.actOn(item, &status.stage, Entry.isUnstaged),
+                    .char('u') => if (shift) git.unstageAll() else self.actOn(item, &status.unstage, Entry.isStaged),
                     .char('c') => self.editor.openCommitMessage("", false),
                     .delete => {
                         const entry = item.entry orelse return .yes;
-                        if (item.section != .changes) return .yes;
                         self.discard_path.clearRetainingCapacity();
                         self.discard_path.appendSlice(self.editor.allocator, entry.path) catch return .yes;
                         self.discarding = .{ .path = self.discard_path.items, .index = entry.index, .work = entry.work };
@@ -204,6 +226,17 @@ pub const GitPanel = struct {
         return .yes;
     }
 
+    /// Stages or unstages the file of a row, or the files of a title, that
+    /// `needs` it: git refuses the others.
+    fn actOn(self: *GitPanel, item: Item, command: []const []const u8, needs: *const fn (Entry) bool) void {
+        const allocator = self.editor.allocator;
+        var paths: std.ArrayList([]const u8) = .empty;
+        defer paths.deinit(allocator);
+        const entries: []const Entry = if (item.entry) |*entry| entry[0..1] else self.files.get(item.section).items;
+        for (entries) |entry| if (needs(entry)) paths.append(allocator, entry.path) catch return;
+        if (paths.items.len > 0) self.editor.git.actOn(command, paths.items);
+    }
+
     /// Enter or a double click on a row.
     fn activate(self: *GitPanel, index: usize) Handled {
         const git = &self.editor.git;
@@ -212,11 +245,10 @@ pub const GitPanel = struct {
             .changes => {
                 const item = self.itemAt(index);
                 const entry = item.entry orelse {
-                    const collapsed = &self.collapsed[@backingInt(item.section)];
-                    collapsed.* = !collapsed.*;
+                    self.collapsed.toggle(item.section);
                     return .yes;
                 };
-                if (item.section == .staged) git.showDiff(.{ .staged = entry.path }) else git.compare(entry.path);
+                if (item.section == .deleted) git.showDiff(.{ .deleted = entry.path }) else git.compare(entry.path);
             },
             .history => git.showDiff(.{ .commit = git.history.commits.items[index].hash }),
             .branches => {
@@ -246,13 +278,14 @@ pub const GitPanel = struct {
                 .changes => {
                     const item = self.panel.itemAt(index);
                     const entry = item.entry orelse {
-                        const name, const size = if (item.section == .staged) .{ "Staged", self.panel.staged.items.len } else .{ "Changes", self.panel.changed.items.len };
-                        const icon: u21 = if (self.panel.collapsed[@backingInt(item.section)]) 0x25B6 else 0x25BC;
-                        return .{ .text = std.fmt.bufPrint(&self.buffer, "{s} ({d})", .{ name, size }) catch name, .color = theme.line_number_current, .icon = icon };
+                        const name = item.section.title();
+                        const icon: u21 = if (self.panel.collapsed.contains(item.section)) 0x25B6 else 0x25BC;
+                        const files = self.panel.files.get(item.section).items;
+                        return .{ .text = std.fmt.bufPrint(&self.buffer, "{s} ({d})", .{ name, files.len }) catch name, .color = theme.line_number_current, .icon = icon };
                     };
-                    const kind = if (item.section == .staged) entry.stagedKind() else entry.changedKind();
-                    const color = theme.gitColor(kind);
-                    return .{ .text = entry.path, .color = color, .indent = 1, .mark = .{ .char = status.letter(kind), .color = color } };
+                    const color = theme.gitColor(if (item.section == .new) .added else entry.kind());
+                    const mark: ?list_zig.Row.Mark = if (entry.isStaged()) .{ .char = if (entry.isUnstaged()) '•' else '✓', .color = color } else null;
+                    return .{ .text = entry.path, .color = color, .indent = 1, .mark = mark };
                 },
                 .history => {
                     const commit = git.history.commits.items[index];

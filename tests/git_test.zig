@@ -171,7 +171,7 @@ test "gutter markers follow the text after a short delay, F7 jumps between chang
     try testing.expectEqual(@as(usize, 0), markerCount(&session));
 }
 
-test "diff viewer: a file beside its text at HEAD, from Alt+D or the panel; staged files, a commit" {
+test "diff viewer: a file beside its text at HEAD, from Alt+D or the panel; a commit" {
     var session: Session = undefined;
     try session.init();
     defer session.deinit();
@@ -210,7 +210,7 @@ test "diff viewer: a file beside its text at HEAD, from Alt+D or the panel; stag
     _ = session.press("ctrl+w");
     _ = session.press("ctrl+shift+g");
     _ = session.waitForGit();
-    try testing.expect(session.shows("Changes (1)"));
+    try testing.expect(session.shows("Edited (1)"));
     _ = session.press("down");
     _ = session.press("down");
     _ = session.press("enter");
@@ -219,20 +219,8 @@ test "diff viewer: a file beside its text at HEAD, from Alt+D or the panel; stag
     try testing.expect(editor.tab().compare);
     try testing.expect(session.shows("const a = 1;"));
 
-    // The index against HEAD.
-    _ = session.press("alt+1");
-    _ = session.press("s");
-    _ = session.waitForGit();
-    try testing.expect(session.shows("Staged (1)"));
-    _ = session.press("home");
-    _ = session.press("down");
-    _ = session.press("enter");
-    _ = session.waitForGit();
-    try testing.expectEqualStrings("main.zig (staged)", editor.name());
-    try testing.expect(docHas(&session, "const c = 3;"));
-
     // One commit, from the history.
-    try session.git(&.{ "commit", "-q", "-m", "Add c" });
+    try session.git(&.{ "commit", "-q", "-a", "-m", "Add c" });
     _ = session.press("alt+1");
     _ = session.press("tab");
     _ = session.waitForGit();
@@ -271,38 +259,44 @@ test "git panel: switch with the dock tabs and keys; stage, unstage, discard" {
     _ = session.waitForGit();
     try testing.expectEqual(app.editor.editor.SidePanel.git, editor.side_panel);
     try testing.expectEqual(Area.sidebar, editor.focus);
-    try testing.expect(session.shows("Staged (0)"));
-    try testing.expect(session.shows("Changes (2)"));
+    try testing.expect(session.shows("New (1)"));
+    try testing.expect(session.shows("Edited (1)"));
+    try testing.expect(session.shows("Deleted (0)"));
     _ = session.press("ctrl+shift+e");
     try testing.expectEqual(app.editor.editor.SidePanel.files, editor.side_panel);
-    try testing.expect(!session.shows("Staged (0)"));
+    try testing.expect(!session.shows("New (1)"));
     _ = session.clickText("Git");
-    try testing.expect(session.shows("Staged (0)"));
+    try testing.expect(session.shows("New (1)"));
 
-    // `s` on a file, `u` back, Shift+S all, Shift+U all.
-    _ = session.press("down");
+    // `s` stages a file, which stays in its section, and `u` unstages it.
     _ = session.press("down");
     _ = session.press("s");
     _ = session.waitForGit();
-    try testing.expect(session.shows("Staged (1)"));
-    try testing.expect(session.shows("Changes (1)"));
-    _ = session.press("home");
-    _ = session.press("down");
+    try expectStaged(&session, "new.txt");
+    try testing.expect(session.shows("New (1)"));
+    // Changed again: staged in part, and still new.
+    try session.write("new.txt", "newer\n");
+    _ = session.send(.{ .focus = true });
+    _ = session.waitForGit();
+    try testing.expect(session.shows("•"));
+    try testing.expect(session.shows("New (1)"));
     _ = session.press("u");
     _ = session.waitForGit();
-    try testing.expect(session.shows("Staged (0)"));
+    try expectStaged(&session, "");
+    // Shift+S all, Shift+U all; on a title, the files of its section.
     _ = session.press("shift+s");
     _ = session.waitForGit();
-    try testing.expect(session.shows("Staged (2)"));
-    try testing.expect(session.shows("Changes (0)"));
-    // `u` on the Staged title unstages all.
-    _ = session.press("home");
-    _ = session.press("u");
+    try expectStaged(&session, "b.txt\nnew.txt");
+    _ = session.press("shift+u");
     _ = session.waitForGit();
-    try testing.expect(session.shows("Staged (0)"));
+    try expectStaged(&session, "");
+    _ = session.press("home");
+    _ = session.press("s");
+    _ = session.waitForGit();
+    try expectStaged(&session, "new.txt");
 
-    // Delete asks first, then discards. An untracked file is deleted.
-    _ = session.press("end");
+    // Delete asks first, then discards, staged or not. A new file is deleted.
+    _ = session.press("down");
     var request = session.press("delete").?;
     try testing.expectEqual(app.editor.editor.Question.discard, request.ask.question);
     try testing.expectEqualStrings("new.txt", request.ask.name);
@@ -313,15 +307,70 @@ test "git panel: switch with the dock tabs and keys; stage, unstage, discard" {
     _ = session.workbench.answer(.discard, .yes);
     _ = session.waitForGit();
     try testing.expectEqual(@as(?i96, null), fs.modTime(testing.io, session.path("new.txt")));
-    try testing.expect(session.shows("Changes (1)"));
-    _ = session.press("end");
+    try testing.expect(session.shows("New (0)"));
+    _ = session.press("down");
     _ = session.press("delete");
     _ = session.workbench.answer(.discard, .yes);
     _ = session.waitForGit();
-    const text = try fs.read(testing.io, testing.allocator, session.path("b.txt"));
+    try expectText(&session, "b.txt", "bee\n");
+    try testing.expect(session.shows("Edited (0)"));
+}
+
+/// The files the next commit has changes of, one per line.
+fn expectStaged(session: *Session, expected: []const u8) !void {
+    const names = try session.gitOutput(&.{ "diff", "--cached", "--name-only" });
+    defer testing.allocator.free(names);
+    try testing.expectEqualStrings(expected, names);
+    try testing.expectEqual(expected.len > 0, session.shows("✓"));
+}
+
+fn expectText(session: *Session, name: []const u8, expected: []const u8) !void {
+    const text = try fs.read(testing.io, testing.allocator, session.path(name));
     defer testing.allocator.free(text);
-    try testing.expectEqualStrings("bee\n", text);
-    try testing.expect(session.shows("Changes (0)"));
+    try testing.expectEqualStrings(expected, text);
+}
+
+test "a deleted file opens as text that cannot be edited, and comes back with Delete" {
+    var session: Session = undefined;
+    try committed(&session);
+    defer session.deinit();
+    const editor = &session.editor;
+    editorOpen(&session, "b.txt");
+    try session.git(&.{ "mv", "a/x.txt", "a/y.txt" });
+    _ = session.press("ctrl+shift+g");
+    _ = session.waitForGit();
+    // A renamed file is a new one and a deleted one.
+    try testing.expect(session.shows("New (1)"));
+    try testing.expect(session.shows("a/y.txt"));
+    try testing.expect(session.shows("Edited (0)"));
+    try testing.expect(session.shows("Deleted (1)"));
+
+    _ = session.press("end");
+    _ = session.press("enter");
+    _ = session.waitForGit();
+    try testing.expectEqualStrings("x.txt (deleted)", editor.name());
+    try testing.expect(!editor.tab().compare);
+    session.typeKeys("edit");
+    try testing.expect(docHas(&session, "ex\n"));
+    try testing.expect(!docHas(&session, "edit"));
+
+    _ = session.press("alt+1");
+    _ = session.press("delete");
+    _ = session.workbench.answer(.discard, .yes);
+    _ = session.waitForGit();
+    try expectText(&session, "a/x.txt", "ex\n");
+    try testing.expect(session.shows("Deleted (0)"));
+}
+
+test "a change that cannot be opened leaves the open tab alone" {
+    var session: Session = undefined;
+    try committed(&session);
+    defer session.deinit();
+    editorOpen(&session, "b.txt");
+    // A folder, as git lists one that is a repository of its own.
+    session.editor.git.compare("a");
+    try testing.expectEqualStrings("b.txt", session.editor.name());
+    try testing.expect(!session.editor.tab().compare);
 }
 
 test "commit: a message tab, empty is refused, Ctrl+Enter commits, amend, hook errors" {
@@ -548,7 +597,7 @@ test "a repository made or deleted outside while the folder is open" {
     try testing.expect(session.inStatusBar("main"));
 }
 
-test "the Staged and Changes titles collapse and expand their files" {
+test "the titles collapse and expand their files" {
     var session: Session = undefined;
     try committed(&session);
     defer session.deinit();
@@ -561,18 +610,18 @@ test "the Staged and Changes titles collapse and expand their files" {
     try testing.expect(session.shows("b.txt"));
 
     // One click on a title hides its files; the arrow turns.
-    _ = session.clickText("Changes (1)");
+    _ = session.clickText("Edited (1)");
     try testing.expect(!session.shows("b.txt"));
     try testing.expect(session.shows("new.txt"));
-    try testing.expectEqualStrings("\u{25B6}", session.recorder.texts.items[indexOf(&session, "Changes (1)") - 1].text);
-    _ = session.clickText("Changes (1)");
+    try testing.expectEqualStrings("\u{25B6}", session.recorder.texts.items[indexOf(&session, "Edited (1)") - 1].text);
+    _ = session.clickText("Edited (1)");
     try testing.expect(session.shows("b.txt"));
 
     // Enter on a title does the same.
     _ = session.press("home");
     _ = session.press("enter");
     try testing.expect(!session.shows("new.txt"));
-    try testing.expect(session.shows("Staged (1)"));
+    try testing.expect(session.shows("New (1)"));
     _ = session.press("enter");
     try testing.expect(session.shows("new.txt"));
 }
