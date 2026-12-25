@@ -54,6 +54,8 @@ pub const Session = struct {
     mouse: bool = false,
     /// Mouse reports as `CSI < ... M` (mode 1006), else the X10 bytes.
     sgr_mouse: bool = false,
+    /// The last character printed, for REP.
+    last: u21 = ' ',
     /// The shell is gone.
     ended: bool = false,
 
@@ -139,6 +141,7 @@ const Handler = struct {
     session: *Session,
 
     pub fn print(self: Handler, char: u21) void {
+        self.session.last = char;
         self.session.grid.print(char);
     }
 
@@ -223,6 +226,9 @@ const Handler = struct {
             'X' => grid.eraseChars(n),
             'S' => grid.scrollUp(n),
             'T' => grid.scrollDown(n),
+            'Z' => grid.backTab(n),
+            // REP: the last character again.
+            'b' => for (0..n) |_| grid.print(session.last),
             'm' => grid.setStyle(seq.list()),
             'r' => grid.setRegion(seq.param(0, 0), seq.param(1, 0)),
             's' => grid.saveCursor(),
@@ -311,6 +317,17 @@ test "output with escape sequences draws on the grid" {
     session.output("\x1b[H\x1b[2J\x1b[2;3Hx\x1b[K");
     try expectRow(&session, 0, "");
     try expectRow(&session, 1, "  x");
+}
+
+test "a repeated character and tabs back, as xterm's terminfo entry has them" {
+    var port: FakePort = .{};
+    defer port.deinit();
+    var session: Session = try .init(testing.allocator, .of(FakePort, &port), 20, 3, 100);
+    defer session.deinit();
+    session.output("\x1b(0lq\x1b[4bk\x1b(B\r\n");
+    try expectRow(&session, 0, "┌─────┐");
+    session.output("0123456789\x1b[Zx\x1b[2Zy");
+    try expectRow(&session, 1, "y1234567x9");
 }
 
 test "programs get answers to status and attribute queries" {

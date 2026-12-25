@@ -233,7 +233,7 @@ pub const Grid = struct {
     pub fn print(self: *Grid, char: u21) void {
         const joined = self.join(char);
         const wide = switch (utf8.width(char)) {
-            0 => return,
+            0 => if (joined and char == 0xFE0F and self.afterNarrow()) false else return,
             1 => false,
             else => true,
         };
@@ -254,24 +254,16 @@ pub const Grid = struct {
         }
     }
 
+    /// The character before the cursor has one cell, and the next is free:
+    /// the variation selector that makes it an emoji takes that one too.
+    fn afterNarrow(self: *const Grid) bool {
+        return !self.wrap_pending and self.lines[self.cursor.y][self.cursor.x - 1].char != Cell.spacer;
+    }
+
     /// DEC special graphics, as programs draw boxes with it.
     fn lineDrawing(char: u21) u21 {
-        return switch (char) {
-            'j' => '┘',
-            'k' => '┐',
-            'l' => '┌',
-            'm' => '└',
-            'n' => '┼',
-            'q' => '─',
-            't' => '├',
-            'u' => '┤',
-            'v' => '┴',
-            'w' => '┬',
-            'x' => '│',
-            'a' => '▒',
-            '~' => '·',
-            else => char,
-        };
+        const symbols = std.unicode.utf8ToUtf16LeStringLiteral("◆▒␉␌␍␊°±␤␋┘┐┌└┼⎺⎻─⎼⎽├┤┴┬│≤≥π≠£·");
+        return if (char >= '`' and char <= '~') symbols[char - '`'] else char;
     }
 
     pub fn carriageReturn(self: *Grid) void {
@@ -306,6 +298,11 @@ pub const Grid = struct {
 
     pub fn tab(self: *Grid) void {
         self.cursor.x = @min(self.cols - 1, (self.cursor.x / tab_width + 1) * tab_width);
+    }
+
+    pub fn backTab(self: *Grid, n: u16) void {
+        const stop = (self.cursor.x + tab_width - 1) / tab_width;
+        self.moveTo((stop -| n) * tab_width, self.cursor.y);
     }
 
     /// Moves the cursor, kept on the screen.
@@ -777,4 +774,14 @@ test "wide characters take two cells and wrap whole; combining marks take none" 
     printAll(&grid, "abc本");
     try expectLine(&grid, 1, "xabc");
     try expectLine(&grid, 2, "本");
+}
+
+test "a narrow symbol made an emoji takes two cells, but does not wrap" {
+    var grid = try testGrid(5, 2);
+    defer grid.deinit();
+    printAll(&grid, "⚠\u{FE0F}x");
+    try testing.expectEqual(Cell.spacer, grid.line(0)[1].char);
+    try testing.expectEqual(@as(u21, 'x'), grid.line(0)[2].char);
+    printAll(&grid, "y⚠\u{FE0F}");
+    try testing.expectEqual(@as(u16, 0), grid.cursor.y);
 }
