@@ -146,9 +146,9 @@ pub const Session = struct {
     }
 
     pub fn send(self: *Session, ev: app.platform.event.Event) ?Request {
-        const outcome = self.workbench.handle(ev);
+        const handled = self.workbench.handle(ev);
         self.draw();
-        return outcome.request;
+        return handled.request;
     }
 
     pub fn press(self: *Session, combo: []const u8) ?Request {

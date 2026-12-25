@@ -42,9 +42,9 @@ const App = struct {
             while (self.mailbox.take()) |posted| self.fulfil(self.editor.receive(posted));
             return true;
         }
-        const outcome = self.workbench.handle(ev);
-        self.fulfil(outcome.request);
-        return outcome.redraw or outcome.request != null;
+        const handled = self.workbench.handle(ev);
+        self.fulfil(handled.request);
+        return handled.used;
     }
 
     /// Does what the editor asked for. An answer can lead to a new request.

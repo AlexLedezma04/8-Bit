@@ -6,7 +6,9 @@ const Canvas = @import("../canvas.zig").Canvas;
 const layout = @import("../layout.zig");
 const Rect = layout.Rect;
 const Metrics = layout.Metrics;
-const Look = @import("../panel.zig").Look;
+const panel = @import("../panel.zig");
+const Look = panel.Look;
+const Handled = panel.Handled;
 const event = @import("../../platform/event.zig");
 const Request = @import("../../editor/editor.zig").Request;
 
@@ -30,12 +32,6 @@ pub const Target = struct {
         };
         return .{ .ptr = target, .choose = gen.choose };
     }
-};
-
-pub const Outcome = union(enum) {
-    open,
-    closed,
-    chosen: ?Request,
 };
 
 pub const Menu = struct {
@@ -127,20 +123,20 @@ pub const Menu = struct {
     }
 
     /// Runs the item if it can, and closes.
-    fn choose(self: *Menu, index: ?usize) Outcome {
-        const found = index orelse return .open;
-        if (!self.buffer[found].enabled) return .open;
+    fn choose(self: *Menu, index: ?usize) Handled {
+        const found = index orelse return .yes;
+        if (!self.buffer[found].enabled) return .yes;
         const target = self.target.?;
         self.close();
-        return .{ .chosen = target.choose(target.ptr, found) };
+        return .{ .request = target.choose(target.ptr, found) };
     }
 
     /// Any key is the menu's while it is open.
-    pub fn key(self: *Menu, press: event.KeyPress) Outcome {
+    pub fn key(self: *Menu, press: event.KeyPress) Handled {
         switch (press.key) {
             .escape => {
                 self.close();
-                return .closed;
+                return .yes;
             },
             .enter => return self.choose(self.hover),
             .up, .down => {
@@ -155,7 +151,7 @@ pub const Menu = struct {
             },
             else => {},
         }
-        return .open;
+        return .yes;
     }
 
     pub fn mouseMove(self: *Menu, metrics: Metrics, window: Rect, x: f32, y: f32) void {
@@ -163,10 +159,10 @@ pub const Menu = struct {
     }
 
     /// A click on an item runs it; a click outside closes the menu.
-    pub fn click(self: *Menu, metrics: Metrics, window: Rect, x: f32, y: f32) Outcome {
+    pub fn click(self: *Menu, metrics: Metrics, window: Rect, x: f32, y: f32) Handled {
         if (!self.bounds(metrics, window).contains(x, y)) {
             self.close();
-            return .closed;
+            return .yes;
         }
         return self.choose(self.itemAt(metrics, window, x, y));
     }
@@ -204,16 +200,19 @@ test "clicks run enabled items; Esc and clicks outside close" {
     var menu: Menu = .{};
     const metrics = Metrics.init(1);
     menu.open(&sample, 100, 100, .of(Picker, &picker));
-    try testing.expectEqual(Outcome.open, menu.click(metrics, screen, 110, 104 + 2));
+    _ = menu.click(metrics, screen, 110, 104 + 2);
+    try testing.expect(menu.isOpen());
     try testing.expectEqual(@as(?usize, null), picker.chosen);
-    try testing.expect(menu.click(metrics, screen, 110, 104 + 24 + 2) == .chosen);
+    _ = menu.click(metrics, screen, 110, 104 + 24 + 2);
     try testing.expectEqual(@as(?usize, 1), picker.chosen);
     try testing.expect(!menu.isOpen());
 
     menu.open(&sample, 100, 100, .of(Picker, &picker));
-    try testing.expectEqual(Outcome.closed, menu.click(metrics, screen, 10, 10));
+    _ = menu.click(metrics, screen, 10, 10);
+    try testing.expect(!menu.isOpen());
     menu.open(&sample, 100, 100, .of(Picker, &picker));
-    try testing.expectEqual(Outcome.closed, menu.key(.{ .key = .escape }));
+    _ = menu.key(.{ .key = .escape });
+    try testing.expect(!menu.isOpen());
 }
 
 test "Up and Down skip disabled items; Enter runs the one picked" {
@@ -224,6 +223,6 @@ test "Up and Down skip disabled items; Enter runs the one picked" {
     try testing.expectEqual(@as(?usize, 1), menu.hover);
     _ = menu.key(.{ .key = .up });
     try testing.expectEqual(@as(?usize, 1), menu.hover);
-    try testing.expect(menu.key(.{ .key = .enter }) == .chosen);
+    _ = menu.key(.{ .key = .enter });
     try testing.expectEqual(@as(?usize, 1), picker.chosen);
 }

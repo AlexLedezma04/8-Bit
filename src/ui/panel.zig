@@ -22,7 +22,8 @@ pub const Look = struct {
 };
 
 pub const Handled = struct {
-    /// False lets the workbench try the global key bindings.
+    /// False when the event changed nothing: a key then goes to the global
+    /// key bindings.
     used: bool = true,
     request: ?Request = null,
 

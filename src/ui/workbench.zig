@@ -18,6 +18,7 @@ const Canvas = @import("canvas.zig").Canvas;
 const panel = @import("panel.zig");
 const Panel = panel.Panel;
 const Look = panel.Look;
+const Handled = panel.Handled;
 const theme_zig = @import("theme.zig");
 const prompt_zig = @import("widgets/prompt.zig");
 const Prompt = prompt_zig.Prompt;
@@ -38,12 +39,6 @@ const SidePanel = editor_zig.SidePanel;
 
 /// Rows scrolled per step of the mouse wheel.
 const wheel_rows = 3;
-
-pub const Outcome = struct {
-    request: ?Request = null,
-    /// False when nothing on screen can have changed.
-    redraw: bool = true,
-};
 
 pub const Workbench = struct {
     editor: *Editor,
@@ -195,40 +190,47 @@ pub const Workbench = struct {
         return .{ .w = self.width, .h = self.height };
     }
 
-    /// Takes every input event while the menu is open.
-    fn toMenu(self: *Workbench, ev: Event) Outcome {
-        if (ev == .mouse_up) self.captured = null;
-        const outcome = switch (ev) {
-            .key => |press| blk: {
+    /// Every input event goes here while the menu is open.
+    fn toMenu(self: *Workbench, ev: Event) Handled {
+        switch (ev) {
+            .key => |press| {
                 self.swallow_text = true;
-                break :blk self.menu.key(press);
+                return self.fulfil(self.menu.key(press));
             },
-            .mouse_down => |mouse| self.menu.click(self.metrics(), self.window(), mouse.x * self.density, mouse.y * self.density),
-            .mouse_move => |mouse| blk: {
-                self.menu.mouseMove(self.metrics(), self.window(), mouse.x * self.density, mouse.y * self.density);
-                break :blk .open;
-            },
-            else => .open,
-        };
-        return switch (outcome) {
-            .chosen => |request| self.fulfilHere(request),
-            else => .{},
-        };
-    }
-
-    /// A prompt is opened here; anything else goes to `main.zig`.
-    fn fulfilHere(self: *Workbench, request: ?Request) Outcome {
-        const found = request orelse return .{};
-        if (found == .prompt) {
-            self.ask(found.prompt);
-            return .{};
+            .mouse_down => |mouse| return self.fulfil(self.menu.click(self.metrics(), self.window(), mouse.x, mouse.y)),
+            .mouse_move => |mouse| self.menu.mouseMove(self.metrics(), self.window(), mouse.x, mouse.y),
+            .mouse_up => self.captured = null,
+            else => {},
         }
-        return .{ .request = found };
+        return .yes;
     }
 
-    pub fn handle(self: *Workbench, ev: Event) Outcome {
+    /// Opens a prompt that was asked for. Other requests go to `main.zig`.
+    fn fulfil(self: *Workbench, handled: Handled) Handled {
+        const request = handled.request orelse return handled;
+        if (request != .prompt) return handled;
+        self.ask(request.prompt);
+        return .yes;
+    }
+
+    /// The event with the mouse in drawing pixels.
+    fn inPixels(self: *const Workbench, ev: Event) Event {
+        var scaled = ev;
+        switch (scaled) {
+            inline .mouse_down, .mouse_move, .wheel => |*mouse| {
+                mouse.x *= self.density;
+                mouse.y *= self.density;
+            },
+            else => {},
+        }
+        return scaled;
+    }
+
+    /// `used` is false when nothing on screen can have changed.
+    pub fn handle(self: *Workbench, input: Event) Handled {
         const editor = self.editor;
-        if (ev == .mouse_move) self.mouse = .{ ev.mouse_move.x * self.density, ev.mouse_move.y * self.density };
+        const ev = self.inPixels(input);
+        if (ev == .mouse_move) self.mouse = .{ ev.mouse_move.x, ev.mouse_move.y };
         if (self.menu.isOpen()) switch (ev) {
             .key, .text, .mouse_down, .mouse_move, .mouse_up, .wheel => return self.toMenu(ev),
             else => {},
@@ -245,44 +247,39 @@ pub const Workbench = struct {
             // ó from a dead key, has no key press and must not be swallowed.
             .key_up => {
                 self.swallow_text = false;
-                return .{ .redraw = false };
+                return .no;
             },
             .text => |text| if (!self.swallow_text) {
                 if (!self.typeInPrompt(text)) return self.toPanel(editor.focus, ev);
             },
             .mouse_down => |mouse| return self.onMouseDown(mouse),
             .mouse_move => |mouse| {
-                const moved = self.inPixels(mouse);
                 if (self.dragging) |edge| {
-                    editor.dock(if (edge == .sidebar) .sidebar else .bottom).size = self.frame().sizeAt(edge, self.metrics(), moved.x, moved.y);
-                    return .{};
+                    editor.dock(if (edge == .sidebar) .sidebar else .bottom).size = self.frame().sizeAt(edge, self.metrics(), mouse.x, mouse.y);
+                    return .yes;
                 }
                 // Without a capture only hover colors change.
-                const area = self.captured orelse return .{};
-                return self.toPanel(area, .{ .mouse_move = moved });
+                return self.toPanel(self.captured orelse return .yes, ev);
             },
             .mouse_up => {
                 self.dragging = null;
-                const area = self.captured orelse return .{ .redraw = false };
+                const area = self.captured orelse return .no;
                 self.captured = null;
-                return self.toPanel(area, .mouse_up);
+                return self.toPanel(area, ev);
             },
             .wheel => |wheel| {
-                const rows = self.wheelRows(wheel);
-                if (rows[0] == 0 and rows[1] == 0) return .{ .redraw = false };
-                if (wheel.mods.ctrl) return self.run(if (rows[1] > 0) .zoom_in else .zoom_out);
-                var scaled = self.inPixels(wheel);
-                scaled.dx = rows[0];
-                scaled.dy = rows[1];
-                const area = self.areaAt(scaled.x, scaled.y) orelse return .{ .redraw = false };
-                return self.toPanel(area, .{ .wheel = scaled });
+                var whole = wheel;
+                whole.dx, whole.dy = self.wheelRows(wheel);
+                if (whole.dx == 0 and whole.dy == 0) return .no;
+                if (wheel.mods.ctrl) return self.run(if (whole.dy > 0) .zoom_in else .zoom_out);
+                return self.toPanel(self.areaAt(wheel.x, wheel.y) orelse return .no, .{ .wheel = whole });
             },
             .drop_file => |path| editor.open(path),
         }
-        return .{};
+        return .yes;
     }
 
-    fn onKey(self: *Workbench, press: event.KeyPress) Outcome {
+    fn onKey(self: *Workbench, press: event.KeyPress) Handled {
         const editor = self.editor;
         const command = keymap.lookup(editor.bindings, press.key, press.mods);
         if (self.prompt.kind) |kind| {
@@ -301,19 +298,17 @@ pub const Workbench = struct {
                 .cancel => self.endFind(),
                 .submit => |text| return self.submitted(kind, text, press.mods.shift),
             }
-            return .{};
+            return .yes;
         }
         const handled = self.toPanel(editor.focus, .{ .key = press });
-        self.swallow_text = handled.redraw;
-        if (handled.redraw) return handled;
-        self.swallow_text = command != null;
-        const found = command orelse return .{ .redraw = false };
-        return self.run(found);
+        self.swallow_text = handled.used or command != null;
+        if (handled.used) return handled;
+        return self.run(command orelse return .no);
     }
 
     /// Runs a command. A prompt it asks for is opened here.
-    fn run(self: *Workbench, command: commands.Command) Outcome {
-        return self.fulfilHere(commands.run(self.editor, command));
+    fn run(self: *Workbench, command: commands.Command) Handled {
+        return self.fulfil(.{ .request = commands.run(self.editor, command) });
     }
 
     /// Commands that work while find or replace is open.
@@ -360,7 +355,7 @@ pub const Workbench = struct {
         }
     }
 
-    fn submitted(self: *Workbench, kind: editor_zig.PromptKind, text: []const u8, shift: bool) Outcome {
+    fn submitted(self: *Workbench, kind: editor_zig.PromptKind, text: []const u8, shift: bool) Handled {
         const editor = self.editor;
         switch (kind) {
             .new_file, .new_folder, .rename => self.files.submit(kind, text),
@@ -373,7 +368,7 @@ pub const Workbench = struct {
             .language => editor.setLanguage(text),
             .branch => editor.git.createBranch(text),
         }
-        return .{};
+        return .yes;
     }
 
     /// Stops highlighting matches once find and replace are closed.
@@ -410,42 +405,33 @@ pub const Workbench = struct {
         return if (counted.len == 0) notes[1..] else notes;
     }
 
-    /// A mouse event with its position in drawing pixels.
-    fn inPixels(self: *const Workbench, mouse: anytype) @TypeOf(mouse) {
-        var copy = mouse;
-        copy.x *= self.density;
-        copy.y *= self.density;
-        return copy;
-    }
-
-    fn onMouseDown(self: *Workbench, mouse: event.MouseDown) Outcome {
-        const scaled = self.inPixels(mouse);
+    fn onMouseDown(self: *Workbench, mouse: event.MouseDown) Handled {
         if (self.prompt.kind != null) self.closePrompt();
         const target = self.frame();
-        if (target.edgeAt(scaled.x, scaled.y)) |edge| {
+        if (target.edgeAt(mouse.x, mouse.y)) |edge| {
             self.dragging = edge;
-            return .{};
+            return .yes;
         }
         // The terminal button hides a shown terminal even without focus.
-        if (status_bar.terminalButton(self.metrics(), target.status).contains(scaled.x, scaled.y)) {
+        if (status_bar.terminalButton(self.metrics(), target.status).contains(mouse.x, mouse.y)) {
             if (!self.editor.bottom.shown) return self.run(.toggle_terminal);
             self.editor.toggleDock(.bottom);
-            return .{};
+            return .yes;
         }
         if (target.sidebar) |rect| {
             const bar = rect.splitTop(self.metrics().bar())[0];
-            if (bar.contains(scaled.x, scaled.y)) {
+            if (bar.contains(mouse.x, mouse.y)) {
                 var items: [side_panels.len]tabs.Item = undefined;
                 const shown, const active = self.sideTabs(&items);
-                const hit = tabs.hit(bar, self.metrics(), .dock, shown, active, scaled.x, scaled.y);
+                const hit = tabs.hit(bar, self.metrics(), .dock, shown, active, mouse.x, mouse.y);
                 if (hit) |found| self.editor.showSide(side_panels[found.index]) else self.editor.focus = .sidebar;
-                return .{};
+                return .yes;
             }
         }
-        const area = self.areaAt(scaled.x, scaled.y) orelse return .{ .redraw = false };
+        const area = self.areaAt(mouse.x, mouse.y) orelse return .no;
         self.editor.focus = area;
         self.captured = area;
-        return self.toPanel(area, .{ .mouse_down = scaled });
+        return self.toPanel(area, .{ .mouse_down = mouse });
     }
 
     fn areaAt(self: *const Workbench, x: f32, y: f32) ?Area {
@@ -469,13 +455,9 @@ pub const Workbench = struct {
         return rows;
     }
 
-    /// Passes an event to a panel. `redraw` tells whether it used it.
-    fn toPanel(self: *Workbench, area: Area, ev: Event) Outcome {
-        const content = self.contentOf(self.frame(), area) orelse return .{ .redraw = false };
-        const handled = self.panelOf(area).handle(ev, self.metrics(), content);
-        var outcome = self.fulfilHere(handled.request);
-        outcome.redraw = handled.used or outcome.request != null;
-        return outcome;
+    fn toPanel(self: *Workbench, area: Area, ev: Event) Handled {
+        const content = self.contentOf(self.frame(), area) orelse return .no;
+        return self.fulfil(self.panelOf(area).handle(ev, self.metrics(), content));
     }
 
     /// The answer to an `ask` request.
