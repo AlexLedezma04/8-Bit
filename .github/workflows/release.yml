@@ -2,8 +2,8 @@ name: Release
 
 # Push a tag like v1.0.0 and this builds the downloads and publishes them on the
 # Releases page: a Windows installer (.msi) and a Linux archive (.tar.gz), each
-# for x86_64 and ARM64. The icon, installer and install script are made here, so
-# none of them live in the repo. Run it by hand (workflow_dispatch) to test it:
+# for x86_64 and ARM64, and one macOS installer (.pkg) for both. The icon,
+# installers and install script are made here, so none of them live in the repo. Run it by hand (workflow_dispatch) to test it:
 # it builds everything and keeps it as workflow artifacts without publishing.
 on:
   push:
@@ -15,6 +15,7 @@ permissions:
 
 env:
   UPGRADE_CODE: 393f57a7-65dd-41a7-a4ee-43e6d983ba8c
+  BUNDLE_ID: io.github.alexledezma04.8-bit
 
 jobs:
   build:
@@ -47,6 +48,8 @@ jobs:
           for n in 16 32 48 64 128 256 512; do
             ffmpeg -v error -y -i res/base.png -vf "scale=$n:$n:flags=lanczos" res/i$n.png
           done
+          # Icons on a Mac have a margin.
+          ffmpeg -v error -y -i res/base.png -vf "scale=824:824:flags=lanczos,pad=1024:1024:100:100:color=black@0" res/mac.png
           python3 - <<'PY'
           import struct
           sizes = [16, 32, 48, 64, 128, 256]
@@ -174,12 +177,12 @@ jobs:
             tar -czf "dist/$name.tar.gz" "$name"
           done
 
-      - name: Keep what the Windows job needs
+      - name: Keep what the installer jobs need
         run: |
-          mkdir winfiles
-          cp res/8-bit.ico LICENSE winfiles/
-          cp out/windows-x86_64/bin/8-bit.exe winfiles/8-bit-x64.exe
-          cp out/windows-aarch64/bin/8-bit.exe winfiles/8-bit-arm64.exe
+          mkdir parts
+          cp res/8-bit.ico res/mac.png LICENSE parts/
+          cp out/windows-x86_64/bin/8-bit.exe parts/8-bit-x64.exe
+          cp out/windows-aarch64/bin/8-bit.exe parts/8-bit-arm64.exe
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -187,8 +190,8 @@ jobs:
           path: dist/*
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: winfiles
-          path: winfiles/*
+          name: parts
+          path: parts/*
 
   # The .msi is made with WiX, which runs on Windows.
   msi:
@@ -201,29 +204,29 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: winfiles
-          path: winfiles
+          name: parts
+          path: parts
       - run: dotnet tool install --global wix --version 5.0.2
       - name: Build the installers
         run: |
           version=$(sed -n 's/.*\.version = "\(.*\)".*/\1/p' build.zig.zon)
           mkdir dist
           for arch in x64 arm64; do
-            cp "winfiles/8-bit-$arch.exe" winfiles/8-bit.exe
+            cp "parts/8-bit-$arch.exe" parts/8-bit.exe
             cat > installer.wxs <<WXS
           <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
             <Package Name="8-Bit" Manufacturer="Alex Ledezma" Version="$version" UpgradeCode="$UPGRADE_CODE" Scope="perMachine">
               <MajorUpgrade DowngradeErrorMessage="A newer version of 8-Bit is already installed." />
               <MediaTemplate EmbedCab="yes" />
-              <Icon Id="AppIcon.ico" SourceFile="winfiles/8-bit.ico" />
+              <Icon Id="AppIcon.ico" SourceFile="parts/8-bit.ico" />
               <Property Id="ARPPRODUCTICON" Value="AppIcon.ico" />
               <StandardDirectory Id="ProgramFiles64Folder">
                 <Directory Id="INSTALLFOLDER" Name="8-Bit">
                   <Component Id="MainExe">
-                    <File Id="Exe" Source="winfiles/8-bit.exe" KeyPath="yes" />
+                    <File Id="Exe" Source="parts/8-bit.exe" KeyPath="yes" />
                   </Component>
                   <Component Id="License">
-                    <File Id="LicenseFile" Source="winfiles/LICENSE" KeyPath="yes" />
+                    <File Id="LicenseFile" Source="parts/LICENSE" KeyPath="yes" />
                   </Component>
                 </Directory>
               </StandardDirectory>
@@ -249,9 +252,82 @@ jobs:
           name: windows
           path: dist/*.msi
 
+  # The macOS SDK and pkgbuild are only on a Mac.
+  pkg:
+    needs: build
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: parts
+          path: parts
+      - run: zig build size
+      - name: Build the app
+        run: |
+          version=$(sed -n 's/.*\.version = "\(.*\)".*/\1/p' build.zig.zon)
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          contents=root/8-Bit.app/Contents
+          mkdir -p "$contents/MacOS" "$contents/Resources" icon.iconset
+          for arch in x86_64 aarch64; do
+            zig build --release -Dtarget=$arch-macos --prefix out/$arch
+          done
+          lipo -create out/*/bin/8-bit -output "$contents/MacOS/8-bit"
+          for n in 16 32 128 256 512; do
+            sips -z $n $n parts/mac.png --out icon.iconset/icon_${n}x$n.png
+            sips -z $((n * 2)) $((n * 2)) parts/mac.png --out icon.iconset/icon_${n}x$n@2x.png
+          done
+          iconutil -c icns icon.iconset -o "$contents/Resources/8-bit.icns"
+          cp LICENSE "$contents/Resources/"
+          cat > "$contents/Info.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
+            <key>CFBundleName</key><string>8-Bit</string>
+            <key>CFBundleExecutable</key><string>8-bit</string>
+            <key>CFBundleIconFile</key><string>8-bit</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>$version</string>
+            <key>CFBundleVersion</key><string>$version</string>
+            <key>LSMinimumSystemVersion</key><string>15.0</string>
+            <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
+            <key>NSHighResolutionCapable</key><true/>
+            <key>NSHumanReadableCopyright</key><string>Copyright (c) 2026 Alex Ledezma. MIT license.</string>
+            <key>CFBundleDocumentTypes</key>
+            <array>
+              <dict>
+                <key>CFBundleTypeName</key><string>Text</string>
+                <key>CFBundleTypeRole</key><string>Editor</string>
+                <key>LSHandlerRank</key><string>Alternate</string>
+                <key>LSItemContentTypes</key><array><string>public.text</string></array>
+              </dict>
+            </array>
+          </dict>
+          </plist>
+          PLIST
+          # Not signed by a known developer, but Apple chips run nothing without a signature.
+          codesign --force --sign - root/8-Bit.app
+      - name: Build the installer
+        run: |
+          mkdir dist
+          pkgbuild --analyze --root root parts.plist
+          # Else it would update a copy found elsewhere instead of /Applications.
+          plutil -replace 0.BundleIsRelocatable -bool NO parts.plist
+          pkgbuild --root root --component-plist parts.plist --install-location /Applications \
+            --identifier "$BUNDLE_ID" --version "$VERSION" 8-bit.pkg
+          productbuild --package 8-bit.pkg "dist/8-bit-$VERSION-macos-universal.pkg"
+          ls -la dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos
+          path: dist/*.pkg
+
   publish:
     if: github.ref_type == 'tag'
-    needs: [build, msi]
+    needs: [build, msi, pkg]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -263,6 +339,10 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: windows
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos
           path: dist
       - name: Publish
         env:
