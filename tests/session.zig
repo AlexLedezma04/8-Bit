@@ -85,19 +85,17 @@ pub const Session = struct {
 
     /// Runs git in the folder, as the user would in a terminal.
     pub fn git(self: *Session, args: []const []const u8) !void {
+        testing.allocator.free(try self.gitOutput(args));
+    }
+
+    /// What git prints, trimmed. Free it.
+    pub fn gitOutput(self: *Session, args: []const []const u8) ![]u8 {
         const output = try app.git.repo.run(testing.allocator, testing.io, "git", self.folderPath(), args);
         defer output.deinit(testing.allocator);
         if (!output.ok) {
             std.debug.print("git {s}: {s}\n", .{ args[0], output.stderr });
             return error.GitFailed;
         }
-    }
-
-    /// What git prints, trimmed. Free it.
-    pub fn gitOutput(self: *Session, args: []const []const u8) ![]u8 {
-        const output = try app.git.repo.run(testing.allocator, testing.io, "git", self.folderPath(), args);
-        defer testing.allocator.free(output.stderr);
-        defer testing.allocator.free(output.stdout);
         return testing.allocator.dupe(u8, std.mem.trim(u8, output.stdout, " \r\n"));
     }
 
@@ -165,13 +163,15 @@ pub const Session = struct {
     }
 
     pub fn click(self: *Session, x: f32, y: f32) ?Request {
-        const request = self.send(.{ .mouse_down = .{ .x = x, .y = y, .button = .left, .clicks = 1, .mods = .{} } });
-        _ = self.send(.mouse_up);
-        return request;
+        return self.clickWith(.left, x, y);
     }
 
     pub fn rightClick(self: *Session, x: f32, y: f32) ?Request {
-        const request = self.send(.{ .mouse_down = .{ .x = x, .y = y, .button = .right, .clicks = 1, .mods = .{} } });
+        return self.clickWith(.right, x, y);
+    }
+
+    fn clickWith(self: *Session, button: app.platform.event.MouseButton, x: f32, y: f32) ?Request {
+        const request = self.send(.{ .mouse_down = .{ .x = x, .y = y, .button = button, .clicks = 1, .mods = .{} } });
         _ = self.send(.mouse_up);
         return request;
     }
