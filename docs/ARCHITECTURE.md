@@ -19,13 +19,13 @@ src/
     layout.zig    where the parts of the window are; all sizes come from the cell
     widgets/      reusable controls (list, tabs, prompt, menu, scrollbar, minimap)
     panels/       one view per feature (editor_view, welcome, file_tree, git, terminal, status_bar)
-  font/           the built-in fonts (stb_truetype), their metrics, the glyph atlas
+  font/           the built-in fonts (stb_truetype), system ones, the glyph cache
 assets/           built-in data files, deflated into the exe (build.zig lists them)
   settings.zon    default settings
   keymap.zon      user key bindings (empty: the defaults are in keymap.zig)
   state.zon       what the app remembers between runs (written by the app)
   themes/         theme data files
-  fonts/          JetBrains Mono and Inter, cut to the characters the app draws (OFL)
+  fonts/          JetBrains Mono and Inter, without hinting; Inter cut to Latin (OFL)
   icons/          the app logos, for dark and light backgrounds
   grammars/       one grammar file per language (docs/GRAMMARS.md)
 tests/            integration tests (unit tests stay next to the code)
@@ -78,10 +78,16 @@ third_party/      vendored C dependencies (SDL3, stb_truetype)
   cell grid; UI text moves by each character's advance. `fonts.Pen` places
   the characters of a line and `fonts.width` measures one, so the UI can
   lay out labels (`Metrics.labelWidth`) without SDL.
-- `font/atlas.zig` draws the glyphs of both fonts at one zoom into one
-  picture. `platform/renderer.zig` uploads it and makes it again when the
-  zoom changes, so text is drawn at its own size and stays sharp.
-  `Canvas.drawText` draws code, `Canvas.drawLabel` the UI font.
+- `Pen` also says where a glyph comes from. In order: the system's color
+  emoji font (`font/emoji.zig`), `font/shapes.zig`, the built-in font, a
+  system font (`font/fallback.zig`), a symbol that looks alike, the box.
+- `font/shapes.zig` computes the characters that fill their cell: box lines,
+  blocks, braille, mosaics and the separators of prompts. A font draws them
+  for a row height of its own, so they would not meet.
+- `font/cache.zig` draws each glyph when it is first shown into a slot of
+  one picture, which `platform/renderer.zig` keeps as a texture. A new zoom
+  or a full picture starts it again, so text is drawn at its own size and
+  stays sharp. `Canvas.drawText` draws code, `Canvas.drawLabel` the UI font.
 - The logos (`assets/icons`) are read by `platform/png.zig`. The window
   icon is the plain logo; the welcome screen draws the logo with the name,
   in its own colors: the dark mode one on a dark theme background, else

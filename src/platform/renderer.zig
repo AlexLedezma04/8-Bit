@@ -5,10 +5,9 @@ const Window = @import("window.zig").Window;
 const Color = @import("../ui/theme.zig").Color;
 const Rect = @import("../ui/layout.zig").Rect;
 const fonts = @import("../font/fonts.zig");
-const Atlas = @import("../font/atlas.zig").Atlas;
-const Glyph = @import("../font/atlas.zig").Glyph;
-const Cache = @import("../font/cache.zig").Cache;
-const Image = @import("png.zig").Image;
+const cache_zig = @import("../font/cache.zig");
+const Cache = cache_zig.Cache;
+const Glyph = cache_zig.Glyph;
 const png = @import("png.zig");
 const canvas_zig = @import("../ui/canvas.zig");
 const Canvas = canvas_zig.Canvas;
@@ -31,17 +30,14 @@ const quad_indices = blk: {
 
 pub const Renderer = struct {
     handle: *c.SDL_Renderer,
-    /// The glyphs at `zoom`, and their texture.
-    atlas: Atlas,
-    font: *c.SDL_Texture,
-    /// Glyphs of system fonts, and their texture, made when first needed.
+    /// The glyphs drawn so far, and their texture. They are drawn at their
+    /// own size, so nearest-pixel sampling keeps them sharp.
     cache: Cache = .{},
-    system: ?*c.SDL_Texture = null,
+    font: *c.SDL_Texture,
     /// The PNG files of the logos, in the order of `Logo`, and each one at
     /// the size it was last drawn, made when needed.
     logo_files: [2][]const u8,
     logos: [2]?Sized = .{ null, null },
-    zoom: u8 = 1,
 
     const allocator = std.heap.c_allocator;
 
@@ -51,23 +47,13 @@ pub const Renderer = struct {
         const handle = c.SDL_CreateRenderer(window.handle, null) orelse return sdlError("SDL_CreateRenderer");
         errdefer c.SDL_DestroyRenderer(handle);
         _ = c.SDL_SetRenderVSync(handle, 1);
-        var atlas: Atlas = try .init(allocator, 1);
-        errdefer atlas.deinit(allocator);
-        const font = try createFontTexture(handle, &atlas);
-        return .{ .handle = handle, .atlas = atlas, .font = font, .logo_files = logo_files };
+        const font = try createTexture(handle, Cache.size, Cache.size, c.SDL_SCALEMODE_NEAREST);
+        return .{ .handle = handle, .font = font, .logo_files = logo_files };
     }
 
     /// Draws the glyphs again for a new zoom, so text stays sharp.
     pub fn setZoom(self: *Renderer, zoom: u8) void {
-        if (zoom == self.zoom) return;
-        var atlas: Atlas = Atlas.init(allocator, zoom) catch return;
-        const texture = createFontTexture(self.handle, &atlas) catch return atlas.deinit(allocator);
-        c.SDL_DestroyTexture(self.font);
-        self.atlas.deinit(allocator);
-        self.atlas = atlas;
-        self.font = texture;
-        self.zoom = zoom;
-        self.cache.reset(zoom);
+        if (zoom != self.cache.zoom) self.cache.reset(zoom);
     }
 
     pub fn canvas(self: *Renderer) Canvas {
@@ -77,9 +63,7 @@ pub const Renderer = struct {
     pub fn deinit(self: *Renderer) void {
         for (self.logos) |logo| if (logo) |made| c.SDL_DestroyTexture(made.texture);
         c.SDL_DestroyTexture(self.font);
-        if (self.system) |texture| c.SDL_DestroyTexture(texture);
         self.cache.deinit(allocator);
-        self.atlas.deinit(allocator);
         c.SDL_DestroyRenderer(self.handle);
     }
 
@@ -102,36 +86,21 @@ pub const Renderer = struct {
         };
         var quads: [batch_size][4]c.SDL_Vertex = undefined;
         var count: usize = 0;
-        // The texture of the quads not yet drawn, and its size.
-        var source = self.font;
-        var source_w: f32 = @floatFromInt(self.atlas.width);
-        var source_h: f32 = @floatFromInt(self.atlas.height);
-        var pen: fonts.Pen = .init(font, self.zoom, text);
+        var pen: fonts.Pen = .init(font, self.cache.zoom, text);
         while (pen.next()) |placed| {
-            var texture = self.font;
-            var glyph = self.atlas.glyph(font, placed.cp);
-            var color = tint;
-            if (placed.source != .builtin) {
-                // Drawn into a full cache, so what waits for it goes first.
-                if (self.cache.get(placed.key, font) == null and self.cache.full()) {
-                    self.drawQuads(source, quads[0..count]);
+            const glyph = self.cache.get(placed, font) orelse new: {
+                if (self.cache.full()) {
+                    // The glyphs not yet drawn lose their slots.
+                    self.drawQuads(quads[0..count]);
                     count = 0;
-                    self.cache.reset(self.zoom);
+                    self.cache.reset(self.cache.zoom);
                 }
-                if (self.cached(placed, font)) |found| {
-                    glyph = found.glyph;
-                    texture = self.system.?;
-                    // A color picture is only faded, not tinted.
-                    if (found.color) color = .{ .r = 1, .g = 1, .b = 1, .a = tint.a };
-                } else |_| {}
-            }
+                break :new self.addGlyph(placed, font) catch continue;
+            };
             if (glyph.w == 0) continue;
-            if (count == batch_size or texture != source) {
-                self.drawQuads(source, quads[0..count]);
+            if (count == batch_size) {
+                self.drawQuads(&quads);
                 count = 0;
-                source = texture;
-                source_w = if (texture == self.font) @floatFromInt(self.atlas.width) else Cache.size;
-                source_h = if (texture == self.font) @floatFromInt(self.atlas.height) else Cache.size;
             }
             const left = @round(x) + placed.x + @as(f32, @floatFromInt(glyph.left));
             const top = @round(y) + @as(f32, @floatFromInt(glyph.top));
@@ -141,45 +110,26 @@ pub const Renderer = struct {
             const gy: f32 = @floatFromInt(glyph.y);
             for (&quads[count], quad_corners) |*vertex, corner| vertex.* = .{
                 .position = .{ .x = left + corner.x * w, .y = top + corner.y * h },
-                .color = color,
-                .tex_coord = .{ .x = (gx + corner.x * w) / source_w, .y = (gy + corner.y * h) / source_h },
+                // A color picture is only faded, not tinted.
+                .color = if (glyph.color) .{ .r = 1, .g = 1, .b = 1, .a = tint.a } else tint,
+                .tex_coord = .{ .x = (gx + corner.x * w) / Cache.size, .y = (gy + corner.y * h) / Cache.size },
             };
             count += 1;
         }
-        self.drawQuads(source, quads[0..count]);
+        self.drawQuads(quads[0..count]);
     }
 
-    /// The glyph of a system font or emoji in the cache, drawn and uploaded
-    /// if new.
-    fn cached(self: *Renderer, placed: fonts.Pen.Placed, font: Font) !Cache.Entry {
-        if (self.system == null) {
-            const blank = try allocator.alloc(u8, Cache.size * Cache.size * 4);
-            defer allocator.free(blank);
-            @memset(blank, 0);
-            self.system = try createTexture(self.handle, Cache.size, Cache.size, blank, c.SDL_SCALEMODE_NEAREST);
-        }
-        if (self.cache.get(placed.key, font)) |entry| return entry;
-        const glyph = switch (placed.source) {
-            .builtin => unreachable,
-            .system => |face| try self.cache.add(allocator, face, placed.cp, font),
-            .emoji => |emoji| blk: {
-                // A picture that cannot be read leaves an empty slot.
-                const image = (emoji.render(allocator, placed.sequence, self.cache.emojiSize()) catch null) orelse
-                    Image{ .width = 0, .height = 0, .pixels = &.{} };
-                defer image.deinit(allocator);
-                break :blk try self.cache.addColor(allocator, image, placed.key, font);
-            },
-        };
-        const entry = self.cache.get(placed.key, font).?;
-        if (glyph.w == 0 or glyph.h == 0) return entry;
+    /// Draws a glyph that is not in the cache, and uploads it.
+    fn addGlyph(self: *Renderer, placed: fonts.Pen.Placed, font: Font) !Glyph {
+        const glyph = try self.cache.add(allocator, placed, font);
         const area: c.SDL_Rect = .{ .x = glyph.x, .y = glyph.y, .w = glyph.w, .h = glyph.h };
-        if (!c.SDL_UpdateTexture(self.system.?, &area, &self.cache.pixels, @as(c_int, glyph.w) * 4)) return sdlError("SDL_UpdateTexture");
-        return entry;
+        if (glyph.w > 0) try upload(self.font, &area, &self.cache.pixels, glyph.w);
+        return glyph;
     }
 
-    fn drawQuads(self: *Renderer, texture: *c.SDL_Texture, quads: []const [4]c.SDL_Vertex) void {
+    fn drawQuads(self: *Renderer, quads: []const [4]c.SDL_Vertex) void {
         if (quads.len == 0) return;
-        _ = c.SDL_RenderGeometry(self.handle, texture, @ptrCast(quads.ptr), @intCast(quads.len * 4), &quad_indices, @intCast(quads.len * 6));
+        _ = c.SDL_RenderGeometry(self.handle, self.font, @ptrCast(quads.ptr), @intCast(quads.len * 4), &quad_indices, @intCast(quads.len * 6));
     }
 
     fn setColor(self: *Renderer, col: Color) void {
@@ -217,7 +167,10 @@ pub const Renderer = struct {
         defer full.deinit(allocator);
         const shrunk = try full.shrink(allocator, w, h);
         defer shrunk.deinit(allocator);
-        return createTexture(self.handle, w, h, shrunk.pixels, c.SDL_SCALEMODE_LINEAR);
+        const texture = try createTexture(self.handle, w, h, c.SDL_SCALEMODE_LINEAR);
+        errdefer c.SDL_DestroyTexture(texture);
+        try upload(texture, null, shrunk.pixels.ptr, w);
+        return texture;
     }
 
     /// Restricts drawing to `r`; null removes the clip.
@@ -245,19 +198,17 @@ fn sdlError(comptime call: []const u8) error{Renderer} {
     return error.Renderer;
 }
 
-/// The glyph atlas as a texture. Glyphs are drawn at their own size, so
-/// nearest-pixel sampling keeps them sharp.
-fn createFontTexture(handle: *c.SDL_Renderer, atlas: *const Atlas) !*c.SDL_Texture {
-    return createTexture(handle, atlas.width, atlas.height, atlas.pixels, c.SDL_SCALEMODE_NEAREST);
-}
-
-/// A texture of RGBA pixels, blended over what is drawn.
-fn createTexture(handle: *c.SDL_Renderer, w: usize, h: usize, pixels: []const u8, scale_mode: c.SDL_ScaleMode) !*c.SDL_Texture {
+/// A texture for RGBA pixels, blended over what is drawn.
+fn createTexture(handle: *c.SDL_Renderer, w: u32, h: u32, scale_mode: c.SDL_ScaleMode) !*c.SDL_Texture {
     const texture = c.SDL_CreateTexture(handle, c.SDL_PIXELFORMAT_RGBA32, c.SDL_TEXTUREACCESS_STATIC, @intCast(w), @intCast(h)) orelse return sdlError("SDL_CreateTexture");
     errdefer c.SDL_DestroyTexture(texture);
-    const ok = c.SDL_UpdateTexture(texture, null, pixels.ptr, @intCast(w * 4)) and
-        c.SDL_SetTextureScaleMode(texture, scale_mode) and
+    const ok = c.SDL_SetTextureScaleMode(texture, scale_mode) and
         c.SDL_SetTextureBlendMode(texture, c.SDL_BLENDMODE_BLEND);
     if (!ok) return sdlError("texture setup");
     return texture;
+}
+
+/// Puts RGBA pixels, `w` to a row, into `area` of a texture, or all of it.
+fn upload(texture: *c.SDL_Texture, area: ?*const c.SDL_Rect, pixels: [*]const u8, w: u32) !void {
+    if (!c.SDL_UpdateTexture(texture, area, pixels, @intCast(w * 4))) return sdlError("SDL_UpdateTexture");
 }

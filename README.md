@@ -17,7 +17,8 @@
   next and previous change, peek and revert a change, blame, file history.
   Uses your `git` program; everything else works without it.
 - **Terminal built in**: a real pty terminal inside the window, with
-  scrollback, wide characters and the symbols terminal programs draw.
+  scrollback, wide characters and the symbols terminal programs draw: boxes,
+  blocks, braille and prompt separators need no special font.
 - **Other scripts**: Cyrillic, Greek, Chinese, Japanese, Korean and more, drawn
   with the fonts installed on your system (fontconfig on Linux).
   Emoji are in color if a color emoji font is installed (on Debian and Ubuntu:
