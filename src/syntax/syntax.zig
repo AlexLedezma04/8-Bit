@@ -18,7 +18,7 @@ const undecided: u8 = 1;
 const embedded: u8 = 2;
 
 /// Bytes of a line that are read; the rest of a longer line stays plain.
-pub const max_line = 10_000;
+const max_line = 10_000;
 /// Lines searched for a matching bracket.
 const max_bracket_lines = 2_000;
 pub const brackets = "()[]{}";
@@ -205,7 +205,7 @@ fn markAt(marks: []const grammar.Mark, text: []const u8) ?grammar.Mark {
 }
 
 /// The style at a byte of a line.
-pub fn styleAt(spans: []const Span, offset: usize) Style {
+fn styleAt(spans: []const Span, offset: usize) Style {
     for (spans) |span| {
         if (offset < span.start) break;
         if (offset < span.end) return span.style;

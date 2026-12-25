@@ -13,13 +13,6 @@ pub const LineEnding = enum {
         };
     }
 
-    pub fn name(self: LineEnding) []const u8 {
-        return switch (self) {
-            .lf => "LF",
-            .crlf => "CRLF",
-        };
-    }
-
     /// The ending of the first line; LF when the text has one line.
     pub fn detect(buffer: *const Buffer) LineEnding {
         if (buffer.lineCount() == 1) return .lf;

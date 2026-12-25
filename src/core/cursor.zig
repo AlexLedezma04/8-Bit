@@ -13,10 +13,6 @@ pub const Cursor = struct {
         return .between(self.anchor orelse self.pos, self.pos);
     }
 
-    pub fn clearSelection(self: *Cursor) void {
-        self.anchor = null;
-    }
-
     pub fn selectAll(self: *Cursor, len: usize) void {
         self.* = .{ .anchor = 0, .pos = len };
     }
@@ -53,12 +49,8 @@ test "selection is ordered in both directions" {
     try testing.expectEqual(Range{ .start = 5, .end = 9 }, c.selection());
 }
 
-test "a plain move and clearSelection drop the selection" {
+test "a plain move drops the selection" {
     var c: Cursor = .{ .pos = 1 };
-    c.moveTo(4, true);
-    c.clearSelection();
-    try testing.expectEqual(@as(usize, 0), c.selection().len());
-    try testing.expectEqual(@as(usize, 4), c.pos);
     c.moveTo(6, true);
     c.moveTo(3, false);
     try testing.expectEqual(Cursor{ .pos = 3 }, c);

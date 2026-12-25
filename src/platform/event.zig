@@ -52,7 +52,6 @@ pub const MouseButton = enum { left, middle, right };
 
 /// Positions are in window pixels.
 pub const MouseDown = struct { x: f32, y: f32, button: MouseButton, clicks: u8, mods: Mods };
-pub const MouseUp = struct { x: f32, y: f32, button: MouseButton };
 pub const MouseMove = struct { x: f32, y: f32, left_down: bool };
 
 /// Wheel steps; positive `dy` is away from the user. `x`, `y` is the mouse.
@@ -70,7 +69,8 @@ pub const Event = union(enum) {
     /// Typed text as UTF-8. Valid until the next event is read.
     text: []const u8,
     mouse_down: MouseDown,
-    mouse_up: MouseUp,
+    /// A mouse button was let go. Which one does not matter.
+    mouse_up,
     mouse_move: MouseMove,
     wheel: Wheel,
     /// Path of a file dropped on the window. Valid until the next event is read.

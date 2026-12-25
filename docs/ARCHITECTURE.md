@@ -107,14 +107,14 @@ third_party/      vendored C dependencies (SDL3, stb_truetype)
   Typed text goes to the focused panel too. A key with no name of its own
   (ñ, é) comes as `Key.other`, so its text is never taken for the last key's.
 - **Panels.** The sidebar (file tree, git), the editor area and the bottom
-  panel (the terminal) follow `ui/panel.zig`: `title`, `draw(rect)` and `handle(event)`.
+  panel (the terminal) follow `ui/panel.zig`: `draw(rect)` and `handle(event)`.
   One area has focus; a click gives focus. The workbench draws and routes
   without knowing what a panel is. The sidebar is shown whenever a folder
   is open; dock tabs share the bar's width. A pane always has a tab: with
   nothing open it holds a hidden blank `placeholder` file, which the next
   file opened replaces. While only that is open (`Editor.empty`) the editor
   area shows what to do next, and the recent folders when no folder is
-  open either (`Editor.welcome`). Closing the folder closes every file,
+  open either. Closing the folder closes every file,
   asking about unsaved ones like quitting does.
 - **Scrolling.** The workbench turns wheel steps into whole rows, adding up
   the parts of a step that smooth wheels and touchpads send. On X11, SDL

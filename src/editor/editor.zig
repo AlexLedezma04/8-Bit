@@ -40,7 +40,7 @@ pub const Question = enum {
 pub const PromptKind = enum { new_file, new_folder, rename, find, replace, goto_line, language, branch };
 
 /// The language of a file without a grammar.
-pub const plain_text = "Plain Text";
+const plain_text = "Plain Text";
 
 /// `yes` is the first button of a question, `no` the second.
 pub const Answer = enum { yes, no, cancel };
@@ -593,7 +593,7 @@ pub const Editor = struct {
 
     /// Closes a tab of the active pane, after asking about unsaved changes.
     pub fn closeTab(self: *Editor, index: usize) ?Request {
-        self.dropPending();
+        self.pending = null;
         if (index != self.pane.pane().active) self.switchTo(self.pane, index);
         const active = self.file();
         if (active.isModified() and self.tabCount(active) == 1) {
@@ -660,7 +660,7 @@ pub const Editor = struct {
     }
 
     pub fn quit(self: *Editor) ?Request {
-        self.dropPending();
+        self.pending = null;
         return self.leaveFrom(0, .quit);
     }
 
@@ -688,7 +688,7 @@ pub const Editor = struct {
         const path = active.path orelse return .{ .pick = .save_file };
         active.save(self.io) catch |err| {
             self.notify("Could not save {s}: {t}", .{ active.name(), err });
-            self.dropPending();
+            self.pending = null;
             return null;
         };
         self.notify("Saved {s}", .{active.name()});
@@ -703,7 +703,7 @@ pub const Editor = struct {
     pub fn answer(self: *Editor, choice: Answer) ?Request {
         const action = self.pending orelse return null;
         if (choice == .cancel) {
-            self.dropPending();
+            self.pending = null;
             return null;
         }
         return switch (action) {
@@ -731,10 +731,6 @@ pub const Editor = struct {
         return null;
     }
 
-    fn dropPending(self: *Editor) void {
-        self.pending = null;
-    }
-
     /// Takes a result from the mailbox and frees it.
     pub fn receive(self: *Editor, posted: Posted) ?Request {
         switch (posted) {
@@ -746,9 +742,9 @@ pub const Editor = struct {
                 defer self.refreshVisible();
                 return self.git.receive(job);
             },
-            .cancelled => self.dropPending(),
+            .cancelled => self.pending = null,
             .dialog_failed => {
-                self.dropPending();
+                self.pending = null;
                 self.notify("No file dialog: install zenity", .{});
             },
             .picked => |picked| {
@@ -841,7 +837,7 @@ pub const Editor = struct {
     /// folder: the welcome screen shows, now and on the next start.
     pub fn closeFolder(self: *Editor) ?Request {
         if (self.folder == null) return null;
-        self.dropPending();
+        self.pending = null;
         return self.leaveFrom(0, .close_folder);
     }
 
@@ -905,11 +901,6 @@ pub const Editor = struct {
         self.loader.save("state", state) catch |err| self.notify("Could not save state.zon: {t}", .{err});
     }
 
-    /// Nothing is open: no folder and no file.
-    pub fn welcome(self: *const Editor) bool {
-        return self.folder == null and self.empty();
-    }
-
     // Focus and docks
 
     pub fn dock(self: *Editor, area: Area) *Dock {
@@ -936,7 +927,7 @@ pub const Editor = struct {
     }
 
     /// Shows and focuses the terminals, starting one when there is none.
-    pub fn showTerminal(self: *Editor) void {
+    fn showTerminal(self: *Editor) void {
         self.focusArea(.bottom);
         if (self.terminals.list.items.len == 0) self.openTerminal();
     }

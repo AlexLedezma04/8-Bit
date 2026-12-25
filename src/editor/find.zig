@@ -5,7 +5,6 @@ const search = @import("../core/search.zig");
 const Document = @import("../core/edit.zig").Document;
 const Range = @import("../core/buffer.zig").Range;
 
-pub const Option = enum { match_case, whole_word };
 pub const Direction = enum { forward, back };
 
 pub const Find = struct {
@@ -31,7 +30,7 @@ pub const Find = struct {
     }
 
     pub fn refresh(self: *Find, doc: *const Document) void {
-        self.query().all(self.allocator, search.textOf(doc), &self.matches) catch self.matches.clearRetainingCapacity();
+        self.query().all(self.allocator, doc.buffer.halves(), &self.matches) catch self.matches.clearRetainingCapacity();
     }
 
     /// Starts a search from the cursor and selects the first match. The
@@ -69,11 +68,8 @@ pub const Find = struct {
         self.replacement.appendSlice(self.allocator, text) catch {};
     }
 
-    pub fn toggle(self: *Find, option: Option) bool {
-        const flag = switch (option) {
-            .match_case => &self.options.match_case,
-            .whole_word => &self.options.whole_word,
-        };
+    pub fn toggle(self: *Find, comptime option: std.meta.FieldEnum(search.Options)) bool {
+        const flag = &@field(self.options, @tagName(option));
         flag.* = !flag.*;
         return flag.*;
     }

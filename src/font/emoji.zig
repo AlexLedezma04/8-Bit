@@ -55,7 +55,7 @@ pub const Emoji = struct {
 
     /// The glyph of an emoji of one or several characters, or 0. Without a
     /// picture of them together, it is the first one's.
-    pub fn glyphFor(self: *const Emoji, sequence: []const u8) u16 {
+    fn glyphFor(self: *const Emoji, sequence: []const u8) u16 {
         // Fonts differ: some list the variation selector, most leave it out.
         for ([_]bool{ false, true }) |selector| {
             var glyphs: [16]u16 = undefined;

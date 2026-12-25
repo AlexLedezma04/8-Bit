@@ -13,7 +13,7 @@ const Blame = @import("../git/log.zig").Blame;
 /// Wait this long after a change before the diff runs.
 pub const delay_ms = 300;
 /// Files with more lines get no markers.
-pub const max_lines = 50_000;
+const max_lines = 50_000;
 
 /// Something fetched from git, once.
 pub fn Fetched(comptime T: type) type {

@@ -96,11 +96,7 @@ fn translate(ev: c.SDL_Event) ?Event {
             .clicks = ev.button.clicks,
             .mods = modsOf(c.SDL_GetModState()),
         } },
-        c.SDL_EVENT_MOUSE_BUTTON_UP => .{ .mouse_up = .{
-            .x = ev.button.x,
-            .y = ev.button.y,
-            .button = buttonOf(ev.button.button) orelse return null,
-        } },
+        c.SDL_EVENT_MOUSE_BUTTON_UP => .mouse_up,
         c.SDL_EVENT_MOUSE_MOTION => .{ .mouse_move = .{
             .x = ev.motion.x,
             .y = ev.motion.y,

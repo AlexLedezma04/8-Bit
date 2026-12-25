@@ -68,7 +68,7 @@ test "open a file, edit it with keys, save it, and the bytes on disk are right" 
 
     editor.open(session.path("main.zig"));
     try testing.expectEqualStrings("main.zig", editor.name());
-    try testing.expectEqualStrings("CRLF", editor.doc().line_ending.name());
+    try testing.expectEqual(.crlf, editor.doc().line_ending);
     try testing.expect(!editor.isModified());
 
     _ = session.press(.end, .{});

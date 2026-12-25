@@ -11,10 +11,6 @@ pub const Options = struct { match_case: bool = false, whole_word: bool = false 
 /// The text to search: the part before the gap and the part after it.
 pub const Text = [2][]const u8;
 
-pub fn textOf(doc: *const Document) Text {
-    return doc.buffer.halves();
-}
-
 pub const Query = struct {
     needle: []const u8,
     options: Options = .{},
@@ -85,7 +81,7 @@ pub fn replaceAll(doc: *Document, query: Query, replacement: []const u8) !usize 
     const allocator = doc.buffer.allocator;
     var matches: std.ArrayList(Range) = .empty;
     defer matches.deinit(allocator);
-    try query.all(allocator, textOf(doc), &matches);
+    try query.all(allocator, doc.buffer.halves(), &matches);
     doc.history.beginGroup();
     defer doc.history.endGroup();
     // From the end, so the ranges still to replace do not move.
@@ -145,7 +141,7 @@ test "a document is searched where it is, gap included" {
     try doc.load("say hi, hi");
     doc.cursor.pos = 9;
     try doc.insert("!");
-    const text = textOf(&doc);
+    const text = doc.buffer.halves();
     try testing.expect(text[1].len > 0);
     try expectStarts(.{ .needle = "h!i" }, text, &.{8});
 }

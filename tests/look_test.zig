@@ -88,7 +88,7 @@ test "the recent folders of the welcome screen have no selected row" {
     defer session.deinit();
     _ = session.editor.closeFolder();
     session.draw();
-    try testing.expect(session.editor.welcome() and session.editor.recent.items.len > 0);
+    try testing.expect(session.editor.folder == null and session.editor.empty() and session.editor.recent.items.len > 0);
     const theme = &session.workbench.theme;
     try testing.expectEqual(@as(usize, 0), session.recorder.filled(theme.list_selection));
     try testing.expectEqual(@as(usize, 0), session.recorder.filled(theme.list_inactive));

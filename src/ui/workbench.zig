@@ -130,7 +130,13 @@ pub const Workbench = struct {
     /// One tab per sidebar panel, and the index of the one shown. The git
     /// panel, the last one, has no tab outside a repository.
     fn sideTabs(self: *Workbench, items: *[side_panels.len]tabs.Item) struct { []const tabs.Item, usize } {
-        for (side_panels, items) |which, *item| item.* = .{ .title = self.sidePanel(which).title(), .closable = false };
+        for (side_panels, items) |which, *item| item.* = .{
+            .title = switch (which) {
+                .files => "Files",
+                .git => "Git",
+            },
+            .closable = false,
+        };
         const count = if (self.editor.git.ready()) side_panels.len else side_panels.len - 1;
         return .{ items[0..count], @backingInt(self.editor.sidePanel()) };
     }
@@ -255,11 +261,11 @@ pub const Workbench = struct {
                 const area = self.captured orelse return .{};
                 return self.toPanel(area, .{ .mouse_move = moved });
             },
-            .mouse_up => |mouse| {
+            .mouse_up => {
                 self.dragging = null;
                 const area = self.captured orelse return .{ .redraw = false };
                 self.captured = null;
-                return self.toPanel(area, .{ .mouse_up = self.inPixels(mouse) });
+                return self.toPanel(area, .mouse_up);
             },
             .wheel => |wheel| {
                 const rows = self.wheelRows(wheel);
@@ -422,7 +428,7 @@ pub const Workbench = struct {
         }
         // The terminal button hides a shown terminal even without focus.
         if (status_bar.terminalButton(self.metrics(), target.status).contains(scaled.x, scaled.y)) {
-            if (!self.editor.status().terminal) return self.run(.toggle_terminal);
+            if (!self.editor.bottom.shown) return self.run(.toggle_terminal);
             self.editor.toggleDock(.bottom);
             return .{};
         }
@@ -501,10 +507,5 @@ pub const Workbench = struct {
         if (self.dragging) |edge| return edge;
         const at = self.mouse orelse return null;
         return self.frame().edgeAt(at[0], at[1]);
-    }
-
-    /// Milliseconds until the screen must change by itself, if ever.
-    pub fn timeLeft(self: *const Workbench) ?u64 {
-        return self.editor.timeLeft();
     }
 };

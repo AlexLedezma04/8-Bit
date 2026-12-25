@@ -5,9 +5,6 @@ const std = @import("std");
 const builtin = @import("builtin");
 const Io = std.Io;
 
-/// Names the file tree never shows.
-pub const hidden = [_][]const u8{".git"};
-
 /// The bytes end with a 0 that is not part of the file.
 pub fn read(io: Io, allocator: std.mem.Allocator, path: []const u8) ![:0]u8 {
     return Io.Dir.cwd().readFileAllocOptions(io, path, allocator, .unlimited, .of(u8), 0);

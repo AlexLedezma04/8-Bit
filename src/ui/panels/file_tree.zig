@@ -55,10 +55,6 @@ pub const FileTree = struct {
         self.setClip(null, false);
     }
 
-    pub fn title(_: *FileTree) []const u8 {
-        return "Files";
-    }
-
     fn clear(self: *FileTree) void {
         for (self.entries.items) |entry| self.editor.allocator.free(entry.path);
         self.entries.clearRetainingCapacity();
@@ -138,17 +134,12 @@ pub const FileTree = struct {
         std.mem.sort(fs.Entry, found, {}, foldersFirst);
         var index = at;
         for (found) |item| {
-            if (isHidden(item.name)) continue;
+            if (std.mem.eql(u8, item.name, ".git")) continue;
             const path = try std.fs.path.join(allocator, &.{ folder, item.name });
             errdefer allocator.free(path);
             try self.entries.insert(allocator, index, .{ .path = path, .depth = depth, .is_dir = item.is_dir });
             index += 1;
         }
-    }
-
-    fn isHidden(name: []const u8) bool {
-        for (fs.hidden) |skip| if (std.mem.eql(u8, name, skip)) return true;
-        return false;
     }
 
     fn foldersFirst(_: void, a: fs.Entry, b: fs.Entry) bool {

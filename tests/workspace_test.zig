@@ -87,7 +87,7 @@ test "welcome: recent folders newest first, click opens, x and Delete remove, ke
 
     // Typing does not reach the hidden blank file.
     session.typeKeys("zz");
-    try testing.expect(session.editor.welcome());
+    try testing.expect(session.editor.folder == null and session.editor.empty());
 
     try testing.expectEqual(Request{ .pick = .open_file }, session.clickText("Open File...").?);
     _ = session.clickText("a");
@@ -309,7 +309,7 @@ test "close folder from the tree menu: asks about unsaved files, then the welcom
     try testing.expectEqual(@as(?Request, null), session.workbench.answer(.save, .no));
     session.draw();
     try testing.expectEqual(@as(?[]u8, null), editor.folder);
-    try testing.expect(editor.welcome());
+    try testing.expect(editor.folder == null and editor.empty());
     try testing.expect(session.shows("Open Folder..."));
     try testing.expect(!session.shows("b.txt"));
     // Not saved.

@@ -63,10 +63,6 @@ pub const EditorView = struct {
         self.spans.deinit(allocator);
     }
 
-    pub fn title(_: *EditorView) []const u8 {
-        return "Editor";
-    }
-
     fn place(self: *EditorView, rect: Rect) void {
         self.placed.clearRetainingCapacity();
         self.splitters.clearRetainingCapacity();

@@ -71,10 +71,6 @@ pub const Welcome = struct {
     editor: *Editor,
     list: List = .{ .show_selection = false },
 
-    pub fn title(_: *Welcome) []const u8 {
-        return "Welcome";
-    }
-
     fn actions(self: *const Welcome) []const Action {
         return if (self.editor.folder == null) &welcome_actions else &folder_actions;
     }

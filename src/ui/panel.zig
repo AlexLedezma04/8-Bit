@@ -35,17 +35,13 @@ pub const Panel = struct {
     vtable: *const VTable,
 
     pub const VTable = struct {
-        title: *const fn (*anyopaque) []const u8,
         draw: *const fn (*anyopaque, Canvas, Look, Rect, bool) void,
         handle: *const fn (*anyopaque, Event, Metrics, Rect) Handled,
     };
 
-    /// A panel for `T`, which has `title`, `draw` and `handle` methods.
+    /// A panel for `T`, which has `draw` and `handle` methods.
     pub fn of(comptime T: type, target: *T) Panel {
         const gen = struct {
-            fn title(ptr: *anyopaque) []const u8 {
-                return cast(ptr).title();
-            }
             fn draw(ptr: *anyopaque, canvas: Canvas, look: Look, rect: Rect, focused: bool) void {
                 cast(ptr).draw(canvas, look, rect, focused);
             }
@@ -55,13 +51,9 @@ pub const Panel = struct {
             fn cast(ptr: *anyopaque) *T {
                 return @ptrCast(@alignCast(ptr));
             }
-            const table: VTable = .{ .title = @This().title, .draw = @This().draw, .handle = @This().handle };
+            const table: VTable = .{ .draw = @This().draw, .handle = @This().handle };
         };
         return .{ .ptr = target, .vtable = &gen.table };
-    }
-
-    pub fn title(self: Panel) []const u8 {
-        return self.vtable.title(self.ptr);
     }
 
     /// `focused` panels show their selection and cursor in full color.

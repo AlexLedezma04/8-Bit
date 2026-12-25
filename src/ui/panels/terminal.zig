@@ -46,10 +46,6 @@ pub const TerminalPanel = struct {
         self.items.deinit(self.editor.allocator);
     }
 
-    pub fn title(_: *TerminalPanel) []const u8 {
-        return "Terminal";
-    }
-
     /// The terminal shown. Another one than before starts at the bottom,
     /// with nothing selected.
     fn current(self: *TerminalPanel) ?*Terminal {

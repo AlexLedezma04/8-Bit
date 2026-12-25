@@ -123,17 +123,16 @@ pub fn main(init: std.process.Init) !void {
 
     // Sleep until an event comes, handle all waiting events, then draw one
     // frame only if something changed. Nothing runs while the user does
-    // nothing; a status message or a pending git diff only sets a timeout.
+    // nothing; a pending git diff or a check of the disk only sets a timeout.
     var dirty = true;
     while (!app.quit) {
         app.editor.now_ms = input.now();
         if (app.editor.tick()) dirty = true;
         if (dirty) app.draw();
 
-        var next = input.wait(app.workbench.timeLeft());
+        var next = input.wait(app.editor.timeLeft());
         app.editor.now_ms = input.now();
-        // No event means the message timed out and must be removed.
-        dirty = next == null;
+        dirty = false;
         while (next) |ev| : (next = input.poll()) {
             if (app.handle(ev)) dirty = true;
             if (app.quit) break;

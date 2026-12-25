@@ -76,10 +76,6 @@ pub const GitPanel = struct {
         self.discard_path.deinit(allocator);
     }
 
-    pub fn title(_: *GitPanel) []const u8 {
-        return "Git";
-    }
-
     fn page(self: *const GitPanel) Page {
         return self.editor.git.page;
     }

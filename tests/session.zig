@@ -166,13 +166,13 @@ pub const Session = struct {
 
     pub fn click(self: *Session, x: f32, y: f32) ?Request {
         const request = self.send(.{ .mouse_down = .{ .x = x, .y = y, .button = .left, .clicks = 1, .mods = .{} } });
-        _ = self.send(.{ .mouse_up = .{ .x = x, .y = y, .button = .left } });
+        _ = self.send(.mouse_up);
         return request;
     }
 
     pub fn rightClick(self: *Session, x: f32, y: f32) ?Request {
         const request = self.send(.{ .mouse_down = .{ .x = x, .y = y, .button = .right, .clicks = 1, .mods = .{} } });
-        _ = self.send(.{ .mouse_up = .{ .x = x, .y = y, .button = .right } });
+        _ = self.send(.mouse_up);
         return request;
     }
 
@@ -207,7 +207,7 @@ pub const Session = struct {
     pub fn drag(self: *Session, from_x: f32, from_y: f32, to_x: f32, to_y: f32) void {
         _ = self.send(.{ .mouse_down = .{ .x = from_x, .y = from_y, .button = .left, .clicks = 1, .mods = .{} } });
         _ = self.send(.{ .mouse_move = .{ .x = to_x, .y = to_y, .left_down = true } });
-        _ = self.send(.{ .mouse_up = .{ .x = to_x, .y = to_y, .button = .left } });
+        _ = self.send(.mouse_up);
     }
 
     pub fn shows(self: *const Session, part: []const u8) bool {

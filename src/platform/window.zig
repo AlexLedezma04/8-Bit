@@ -4,7 +4,7 @@ const c = @import("sdl.zig").c;
 const Image = @import("png.zig").Image;
 
 /// Also the name of the .desktop file and of the icon.
-pub const app_id = "8-bit";
+const app_id = "8-bit";
 
 pub const Window = struct {
     handle: *c.SDL_Window,
