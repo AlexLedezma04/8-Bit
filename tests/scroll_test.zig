@@ -5,7 +5,6 @@ const app = @import("8-bit");
 const Session = @import("session.zig").Session;
 
 const testing = std.testing;
-const Scrollbar = app.ui.scrollbar.Scrollbar;
 
 fn openBig(session: *Session, lines: usize) !void {
     var text: std.ArrayList(u8) = .empty;

@@ -76,7 +76,7 @@ pub const TerminalPanel = struct {
 
     /// A plus in the middle of `button`, in font pixels.
     fn drawPlus(canvas: Canvas, metrics: Metrics, button: Rect, color: Color) void {
-        const px = metrics.cell / 8;
+        const px = metrics.pixel();
         const arm = 9 * px;
         const x = button.x + @floor((button.w - arm) / 2);
         const y = button.y + @floor((button.h - arm) / 2);
@@ -271,13 +271,7 @@ const Painter = struct {
     selection: ?[2]Point,
 
     fn cellRect(self: Painter, col: usize, row: usize, cols: usize) Rect {
-        const metrics = self.look.metrics;
-        return .{
-            .x = self.area.x + @as(f32, @floatFromInt(col)) * metrics.cell,
-            .y = self.area.y + @as(f32, @floatFromInt(row)) * metrics.row,
-            .w = @as(f32, @floatFromInt(cols)) * metrics.cell,
-            .h = metrics.row,
-        };
+        return self.look.metrics.cells(self.area, col, row, cols);
     }
 
     const Colors = struct { fg: Color, bg: Color, underline: bool };

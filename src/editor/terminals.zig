@@ -121,8 +121,6 @@ pub const Terminals = struct {
 
     /// Shows the next terminal, or the previous one.
     pub fn cycle(self: *Terminals, step: isize) void {
-        const count: isize = @intCast(self.list.items.len);
-        if (count == 0) return;
-        self.active = @intCast(@mod(@as(isize, @intCast(self.active)) + step, count));
+        if (self.list.items.len > 0) self.active = editor_zig.cycled(self.active, step, self.list.items.len);
     }
 };

@@ -6,7 +6,6 @@ const Session = @import("session.zig").Session;
 
 const testing = std.testing;
 const Range = app.core.buffer.Range;
-const Area = app.editor.editor.Area;
 
 fn openFile(session: *Session, name: []const u8, text: []const u8) !void {
     try session.write(name, text);

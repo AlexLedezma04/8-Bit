@@ -14,7 +14,7 @@ pub fn terminalButton(metrics: Metrics, bar: Rect) Rect {
     return .{ .x = bar.x + bar.w - w, .y = bar.y + 1, .w = w, .h = bar.h - 1 };
 }
 
-/// A terminal window with a prompt in it, `>_`, in icon pixels.
+/// A terminal window with a prompt in it, `>_`, in font pixels.
 const icon_w = 14;
 const icon_h = 12;
 const prompt = [_][4]u8{
@@ -24,8 +24,7 @@ const prompt = [_][4]u8{
 };
 
 fn drawIcon(canvas: Canvas, metrics: Metrics, button: Rect, color: Color) void {
-    // One icon pixel is one font pixel: 1 at zoom 1.
-    const px = metrics.cell / 8;
+    const px = metrics.pixel();
     const w = icon_w * px;
     const h = icon_h * px;
     const x = button.x + @floor((button.w - w) / 2);

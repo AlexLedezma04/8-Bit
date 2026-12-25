@@ -4,7 +4,10 @@
 //! here, with keys or the right-click menu. Each one shows its git status:
 //! a color, and a letter for files.
 const std = @import("std");
-const Editor = @import("../../editor/editor.zig").Editor;
+const editor_zig = @import("../../editor/editor.zig");
+const Editor = editor_zig.Editor;
+const PromptKind = editor_zig.PromptKind;
+const Request = editor_zig.Request;
 const fs = @import("../../platform/fs.zig");
 const layout = @import("../layout.zig");
 const Rect = layout.Rect;
@@ -17,7 +20,6 @@ const list_zig = @import("../widgets/list.zig");
 const List = list_zig.List;
 const Prompt = @import("../widgets/prompt.zig").Prompt;
 const Menu = @import("../widgets/menu.zig").Menu;
-const Request = @import("../../editor/editor.zig").Request;
 const Theme = @import("../theme.zig").Theme;
 const Event = @import("../../platform/event.zig").Event;
 const status = @import("../../git/status.zig");
@@ -33,15 +35,11 @@ pub const FileTree = struct {
     disk_version: u32 = 0,
     /// The folder a new file goes in, or the path being renamed or deleted.
     target: ?[]u8 = null,
-    /// What the prompt asks a name for.
-    naming: Naming = .new_file,
     /// The entry the menu was opened on; null for the folder itself.
     context: ?usize = null,
     /// What Copy or Cut took, for Paste.
     clip: ?[]u8 = null,
     clip_cut: bool = false,
-
-    const Naming = enum { new_file, new_folder, rename };
 
     /// The menu items, in order.
     const Action = enum { new_file, new_folder, copy, cut, paste, delete, close_folder };
@@ -190,29 +188,20 @@ pub const FileTree = struct {
         return if (found.is_dir) found.path else std.fs.path.dirname(found.path) orelse self.editor.folder;
     }
 
-    fn ask(self: *FileTree, naming: Naming, entry: ?Entry) void {
-        const target = switch (naming) {
-            .new_file, .new_folder => self.folderOf(entry),
-            .rename => if (entry) |found| found.path else null,
-        } orelse return;
+    fn ask(self: *FileTree, kind: PromptKind, entry: ?Entry) void {
+        const target = (if (kind != .rename) self.folderOf(entry) else if (entry) |found| found.path else null) orelse return;
         self.setTarget(target);
-        self.naming = naming;
-        const label = switch (naming) {
+        const label = switch (kind) {
             .new_file => "New file:",
             .new_folder => "New folder:",
             .rename => "Rename to:",
+            else => unreachable,
         };
-        const initial = if (naming == .rename) std.fs.path.basename(target) else "";
-        self.prompt.open(switch (naming) {
-            .new_file => .new_file,
-            .new_folder => .new_folder,
-            .rename => .rename,
-        }, label, initial, &.{}) catch {};
+        self.prompt.open(kind, label, if (kind == .rename) std.fs.path.basename(target) else "", &.{}) catch {};
     }
 
     /// The name typed in the prompt.
-    pub fn submit(self: *FileTree, name: []const u8) void {
-        const kind = self.naming;
+    pub fn submit(self: *FileTree, kind: PromptKind, name: []const u8) void {
         const target = self.target orelse return;
         const editor = self.editor;
         if (name.len == 0 or std.mem.indexOfAny(u8, name, "/\\") != null) {
@@ -225,20 +214,13 @@ pub const FileTree = struct {
             .new_file => fs.createFile(editor.io, path),
             .new_folder => fs.createDir(editor.io, path),
             .rename => fs.rename(editor.io, target, path),
+            else => unreachable,
         };
-        result catch |err| return editor.notify("Could not {s} {s}: {t}", .{ verb(kind), name, err });
+        result catch |err| return editor.notify("Could not {s} {s}: {t}", .{ if (kind == .rename) "rename" else "create", name, err });
         if (kind == .rename) editor.renamed(target, path);
         self.refresh();
         self.select(path);
         if (kind == .new_file) editor.open(path);
-    }
-
-    fn verb(kind: Naming) []const u8 {
-        return switch (kind) {
-            .new_file => "create",
-            .new_folder => "create",
-            .rename => "rename",
-        };
     }
 
     /// Pastes what Copy or Cut took into the folder of `entry`. A copy next

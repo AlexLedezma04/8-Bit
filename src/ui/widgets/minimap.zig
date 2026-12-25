@@ -23,7 +23,7 @@ pub const Minimap = struct {
     }
 
     pub fn init(rect: Rect, metrics: Metrics, lines: usize) Minimap {
-        const pixel = metrics.cell / 8;
+        const pixel = metrics.pixel();
         return .{ .rect = rect, .lines = lines, .pixel = pixel, .scale = @min(2 * pixel, rect.h / @as(f32, @floatFromInt(lines))) };
     }
 

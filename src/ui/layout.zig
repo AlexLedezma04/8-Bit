@@ -15,6 +15,11 @@ pub const Rect = struct {
         return x >= self.x and x < self.x + self.w and y >= self.y and y < self.y + self.h;
     }
 
+    /// With `by` more pixels on each side.
+    pub fn grow(self: Rect, by: f32) Rect {
+        return .{ .x = self.x - by, .y = self.y - by, .w = self.w + 2 * by, .h = self.h + 2 * by };
+    }
+
     /// The top `h` pixels, and the rest below.
     pub fn splitTop(self: Rect, h: f32) [2]Rect {
         const top = @min(h, self.h);
@@ -36,13 +41,14 @@ pub const Metrics = struct {
         return .{ .cell = fonts.cell_width * scale, .row = fonts.row_height * scale };
     }
 
-    fn zoomLevel(self: Metrics) u8 {
-        return @intFromFloat(self.cell / fonts.cell_width);
+    /// One pixel of the font: 1 at zoom 1. Icons are drawn in these.
+    pub fn pixel(self: Metrics) f32 {
+        return self.cell / fonts.cell_width;
     }
 
     /// Width of a text in the UI font.
     pub fn labelWidth(self: Metrics, text: []const u8) f32 {
-        return fonts.width(.ui, text, self.zoomLevel());
+        return fonts.width(.ui, text, @intFromFloat(self.pixel()));
     }
 
     /// Height of a tab bar or a panel title.
@@ -68,6 +74,16 @@ pub const Metrics = struct {
     /// Width of the text cursor.
     pub fn caret(self: Metrics) f32 {
         return @floor(self.cell / 4);
+    }
+
+    /// Where `columns` cells of a row are, from `column`, in a text at `area`.
+    pub fn cells(self: Metrics, area: Rect, column: usize, row_: usize, columns: usize) Rect {
+        return .{
+            .x = area.x + @as(f32, @floatFromInt(column)) * self.cell,
+            .y = area.y + @as(f32, @floatFromInt(row_)) * self.row,
+            .w = @as(f32, @floatFromInt(columns)) * self.cell,
+            .h = self.row,
+        };
     }
 
     /// Whole cells that fit in `w` pixels.
@@ -239,12 +255,7 @@ pub const TextLayout = struct {
 
     /// Top-left pixel of a text cell.
     pub fn cellRect(self: TextLayout, column: usize, row: usize, columns: usize) Rect {
-        return .{
-            .x = self.text.x + @as(f32, @floatFromInt(column)) * self.metrics.cell,
-            .y = self.text.y + @as(f32, @floatFromInt(row)) * self.metrics.row,
-            .w = @as(f32, @floatFromInt(columns)) * self.metrics.cell,
-            .h = self.metrics.row,
-        };
+        return self.metrics.cells(self.text, column, row, columns);
     }
 };
 

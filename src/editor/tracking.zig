@@ -6,9 +6,11 @@
 const std = @import("std");
 const Document = @import("../core/edit.zig").Document;
 const Buffer = @import("../core/buffer.zig").Buffer;
-const Decoration = @import("decoration.zig").Decoration;
+const decoration = @import("decoration.zig");
+const Decoration = decoration.Decoration;
 const diff = @import("../git/diff.zig");
-const Blame = @import("../git/log.zig").Blame;
+const log = @import("../git/log.zig");
+const Blame = log.Blame;
 
 /// Wait this long after a change before the diff runs.
 pub const delay_ms = 300;
@@ -102,7 +104,7 @@ pub const Tracking = struct {
     pub fn setBlame(self: *Tracking, allocator: std.mem.Allocator, doc: *const Document, output: []u8) !void {
         self.forgetBlame(allocator);
         errdefer allocator.free(output);
-        const blame = try @import("../git/log.zig").parseBlame(allocator, output);
+        const blame = try log.parseBlame(allocator, output);
         errdefer blame.deinit(allocator);
         const marks = try allocator.alloc(Decoration, @min(blame.lines.len, doc.buffer.lineCount()));
         for (marks, 0..) |*mark, line| {
@@ -149,7 +151,7 @@ pub const Tracking = struct {
         try self.hunks.appendSlice(allocator, hunks);
         const buffer = &doc.buffer;
         for (hunks) |hunk| {
-            const style: @import("decoration.zig").Style = if (hunk.new_len == 0) .removed else if (hunk.old_len == 0) .added else .changed;
+            const style: decoration.Style = if (hunk.new_len == 0) .removed else if (hunk.old_len == 0) .added else .changed;
             const first, const last = markedLines(hunk, buffer.lineCount());
             try self.markers.append(allocator, .{
                 .range = .{ .start = buffer.lineStart(first), .end = buffer.lineStart(last) },

@@ -112,7 +112,7 @@ pub const Menu = struct {
         const theme = look.theme;
         const metrics = look.metrics;
         const rect = self.bounds(metrics, window);
-        canvas.fillRect(.{ .x = rect.x - 1, .y = rect.y - 1, .w = rect.w + 2, .h = rect.h + 2 }, theme.border);
+        canvas.fillRect(rect.grow(1), theme.border);
         canvas.fillRect(rect, theme.menu);
         const inset = margin(metrics);
         var top = rect.y + inset;

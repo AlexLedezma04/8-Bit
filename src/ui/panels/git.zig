@@ -164,9 +164,8 @@ pub const GitPanel = struct {
         switch (ev) {
             .key => |press| {
                 if (press.key == .tab and !press.mods.ctrl and !press.mods.alt) {
-                    const pages: isize = std.enums.values(Page).len;
-                    const step: isize = if (press.mods.shift) -1 else 1;
-                    self.open(@fromBackingInt(@intCast(@mod(@as(isize, @backingInt(self.page())) + step, pages))));
+                    const pages = std.enums.values(Page);
+                    self.open(pages[editor_zig.cycled(@backingInt(self.page()), if (press.mods.shift) -1 else 1, pages.len)]);
                     return .yes;
                 }
                 if (press.mods.ctrl or press.mods.alt) return .no;

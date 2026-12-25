@@ -97,10 +97,12 @@ pub const File = struct {
         return self.role == .text and self.path == null and self.doc.buffer.len() == 0 and !self.doc.history.isModified();
     }
 
-    pub fn setPath(self: *File, path: []const u8) !void {
-        const copy = try self.gpa().dupe(u8, path);
-        if (self.path) |old| self.gpa().free(old);
-        self.path = copy;
+    /// Keeps a copy of `text` in place of the old one.
+    pub fn set(self: *File, comptime field: enum { path, title, language }, text: []const u8) !void {
+        const copy = try self.gpa().dupe(u8, text);
+        const kept = &@field(self, @tagName(field));
+        if (kept.*) |old| self.gpa().free(old);
+        kept.* = copy;
     }
 
     pub fn save(self: *File, io: std.Io) !void {

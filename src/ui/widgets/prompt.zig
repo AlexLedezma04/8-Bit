@@ -78,10 +78,6 @@ pub const Prompt = struct {
         self.kind = null;
     }
 
-    fn staysOpen(kind: Kind) bool {
-        return kind == .find or kind == .replace;
-    }
-
     pub fn text(self: *Prompt) []const u8 {
         self.result.clearRetainingCapacity();
         const len = self.doc.buffer.len();
@@ -119,8 +115,9 @@ pub const Prompt = struct {
             else => {},
         }
         const command = keymap.lookup(bindings, press.key, press.mods) orelse return .editing;
+        const before = self.doc.revision;
         self.edit(command) catch {};
-        if (command != .select_all and !std.mem.startsWith(u8, @tagName(command), "move_") and !std.mem.startsWith(u8, @tagName(command), "select_")) self.refresh();
+        if (self.doc.revision != before) self.refresh();
         return .editing;
     }
 
@@ -141,7 +138,7 @@ pub const Prompt = struct {
             self.result.appendSlice(self.allocator, chosen) catch return .cancel;
         }
         self.remember(kind, self.result.items);
-        if (!staysOpen(kind)) {
+        if (!kind.finds()) {
             self.close();
         } else if (self.picked) {
             self.doc.load(self.result.items) catch {};
@@ -211,7 +208,7 @@ pub const Prompt = struct {
             .w = w,
             .h = metrics.bar() + @as(f32, @floatFromInt(shown)) * metrics.row,
         };
-        canvas.fillRect(.{ .x = box.x - 1, .y = box.y - 1, .w = box.w + 2, .h = box.h + 2 }, theme.border);
+        canvas.fillRect(box.grow(1), theme.border);
         canvas.fillRect(box, theme.status_bar);
         canvas.setClip(box);
         defer canvas.setClip(null);

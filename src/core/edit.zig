@@ -149,8 +149,9 @@ pub const Document = struct {
         const ending = self.line_ending.text();
         @memcpy(text[0..ending.len], ending);
         const indentation = text[ending.len..];
-        const line_start = self.buffer.lineStart(self.buffer.lineOf(from));
-        const len = self.indentLen(line_start, @min(from - line_start, indentation.len));
+        const line = self.buffer.lineOf(from);
+        const line_start = self.buffer.lineStart(line);
+        const len = @min(self.indentLen(line), from - line_start, indentation.len);
         try self.insert(text[0 .. ending.len + self.buffer.copy(line_start, indentation[0..len]).len]);
     }
 
@@ -316,14 +317,23 @@ pub const Document = struct {
         return utf8.isWord(self.buffer.charAt(pos).cp);
     }
 
-    /// Number of spaces and tabs at `pos`, counting at most `max`.
-    fn indentLen(self: *const Document, pos: usize, max: usize) usize {
-        var len: usize = 0;
-        while (len < max and pos + len < self.buffer.len()) : (len += 1) {
-            const byte = self.buffer.byteAt(pos + len);
-            if (byte != ' ' and byte != '\t') break;
-        }
-        return len;
+    /// Spaces and tabs at the start of `line`.
+    pub fn indentLen(self: *const Document, line: usize) usize {
+        const start = self.buffer.lineStart(line);
+        const end = self.buffer.lineEnd(line);
+        var at = start;
+        while (at < end and (self.buffer.byteAt(at) == ' ' or self.buffer.byteAt(at) == '\t')) at += 1;
+        return at - start;
+    }
+
+    /// The first and last line the selection touches, without a last line
+    /// it only touches at its start.
+    pub fn touchedLines(self: *const Document) [2]usize {
+        const selection = self.cursor.selection();
+        const first = self.buffer.lineOf(selection.start);
+        const last = self.buffer.lineOf(selection.end);
+        const ends_before = last > first and selection.end == self.buffer.lineStart(last);
+        return .{ first, if (ends_before) last - 1 else last };
     }
 
     /// Indents or outdents every line the selection touches, as one undo
@@ -332,10 +342,7 @@ pub const Document = struct {
     fn shiftLines(self: *Document, direction: enum { in, out }) !void {
         const selection = self.cursor.selection();
         const caret = self.cursor.pos;
-        const first = self.buffer.lineOf(selection.start);
-        var last = self.buffer.lineOf(selection.end);
-        if (last > first and selection.end == self.buffer.lineStart(last)) last -= 1;
-
+        const first, const last = self.touchedLines();
         const unit = if (self.soft_tabs) spaces[0..self.tab_width] else "\t";
 
         self.history.beginGroup();

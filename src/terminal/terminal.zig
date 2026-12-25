@@ -47,17 +47,22 @@ pub const Session = struct {
     grid: Grid,
     parser: vt.Parser = .{},
     port: Port,
-    /// DECCKM: arrows send `ESC O`.
-    app_cursor: bool = false,
-    bracketed_paste: bool = false,
-    /// The program asked for mouse reports (modes 1000, 1002, 1003).
-    mouse: bool = false,
-    /// Mouse reports as `CSI < ... M` (mode 1006), else the X10 bytes.
-    sgr_mouse: bool = false,
+    modes: Modes = .{},
     /// The last character printed, for REP.
     last: u21 = ' ',
     /// The shell is gone.
     ended: bool = false,
+
+    /// What the program asked for.
+    const Modes = struct {
+        /// DECCKM: arrows send `ESC O`.
+        app_cursor: bool = false,
+        bracketed_paste: bool = false,
+        /// Mouse reports (modes 1000, 1002, 1003).
+        mouse: bool = false,
+        /// Mouse reports as `CSI < ... M` (mode 1006), else the X10 bytes.
+        sgr_mouse: bool = false,
+    };
 
     pub fn init(allocator: std.mem.Allocator, port: Port, cols: u16, rows: u16, scrollback: usize) !Session {
         return .{ .grid = try .init(allocator, cols, rows, scrollback), .port = port };
@@ -83,7 +88,7 @@ pub const Session = struct {
     /// not a terminal key), so the text that comes with it is sent instead.
     pub fn key(self: *Session, press: KeyPress) bool {
         var buffer: [16]u8 = undefined;
-        self.port.write(keys.encode(press, self.app_cursor, &buffer) orelse return false);
+        self.port.write(keys.encode(press, self.modes.app_cursor, &buffer) orelse return false);
         return true;
     }
 
@@ -91,10 +96,10 @@ pub const Session = struct {
     /// the user. False when the program does not ask for the mouse, so the
     /// wheel scrolls back instead.
     pub fn wheel(self: *Session, rows: isize, col: usize, row: usize) bool {
-        if (!self.mouse) return false;
+        if (!self.modes.mouse) return false;
         const button: usize = if (rows > 0) 64 else 65;
         var buffer: [32]u8 = undefined;
-        const report = if (self.sgr_mouse)
+        const report = if (self.modes.sgr_mouse)
             std.fmt.bufPrint(&buffer, "\x1b[<{d};{d};{d}M", .{ button, col + 1, row + 1 }) catch unreachable
         else
             std.fmt.bufPrint(&buffer, "\x1b[M{c}{c}{c}", .{ x10(button), x10(col + 1), x10(row + 1) }) catch unreachable;
@@ -114,14 +119,14 @@ pub const Session = struct {
     /// Pasted lines end with Enter, as if typed. Programs that ask for it
     /// get the paste marked, so they do not run it line by line.
     pub fn paste(self: *Session, text: []const u8) void {
-        if (self.bracketed_paste) self.port.write("\x1b[200~");
+        if (self.modes.bracketed_paste) self.port.write("\x1b[200~");
         var lines = std.mem.splitScalar(u8, text, '\n');
         var first = true;
         while (lines.next()) |line| : (first = false) {
             if (!first) self.port.write("\r");
             self.port.write(std.mem.trimEnd(u8, line, "\r"));
         }
-        if (self.bracketed_paste) self.port.write("\x1b[201~");
+        if (self.modes.bracketed_paste) self.port.write("\x1b[201~");
     }
 
     pub fn resize(self: *Session, cols: u16, rows: u16) void {
@@ -174,10 +179,7 @@ const Handler = struct {
             'M' => grid.reverseIndex(),
             'c' => {
                 grid.reset();
-                self.session.app_cursor = false;
-                self.session.bracketed_paste = false;
-                self.session.mouse = false;
-                self.session.sgr_mouse = false;
+                self.session.modes = .{};
             },
             else => {},
         }
@@ -255,7 +257,7 @@ const Handler = struct {
             else => return,
         };
         for (seq.list()) |number| switch (number) {
-            1 => session.app_cursor = on,
+            1 => session.modes.app_cursor = on,
             7 => grid.autowrap = on,
             25 => grid.cursor_visible = on,
             47, 1047 => grid.setAlternate(on),
@@ -266,9 +268,9 @@ const Handler = struct {
                 grid.setAlternate(false);
                 grid.restoreCursor();
             },
-            1000, 1002, 1003 => session.mouse = on,
-            1006 => session.sgr_mouse = on,
-            2004 => session.bracketed_paste = on,
+            1000, 1002, 1003 => session.modes.mouse = on,
+            1006 => session.modes.sgr_mouse = on,
+            2004 => session.modes.bracketed_paste = on,
             else => {},
         };
     }

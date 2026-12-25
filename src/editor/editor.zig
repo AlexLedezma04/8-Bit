@@ -15,7 +15,8 @@ const fs = @import("../platform/fs.zig");
 const config = @import("config.zig");
 const keymap = @import("keymap.zig");
 const Find = @import("find.zig").Find;
-const Rules = @import("../syntax/grammar.zig").Rules;
+const grammar_zig = @import("../syntax/grammar.zig");
+const Rules = grammar_zig.Rules;
 const language = @import("../syntax/language.zig");
 const comment = @import("../core/comment.zig");
 const git_zig = @import("git.zig");
@@ -37,7 +38,21 @@ pub const Question = enum {
 };
 
 /// What the prompt asks for.
-pub const PromptKind = enum { new_file, new_folder, rename, find, replace, goto_line, language, branch };
+pub const PromptKind = enum {
+    new_file,
+    new_folder,
+    rename,
+    find,
+    replace,
+    goto_line,
+    language,
+    branch,
+
+    /// These two stay open on Enter and share the matches.
+    pub fn finds(self: PromptKind) bool {
+        return self == .find or self == .replace;
+    }
+};
 
 /// The language of a file without a grammar.
 const plain_text = "Plain Text";
@@ -103,6 +118,11 @@ pub const Dock = struct {
     /// Width of the sidebar in cells, height of the bottom panel in rows.
     size: u16,
 };
+
+/// `index` moved by `step`, going round at the ends of `count` items.
+pub fn cycled(index: usize, step: isize, count: usize) usize {
+    return @intCast(@mod(@as(isize, @intCast(index)) + step, @as(isize, @intCast(count))));
+}
 
 pub const Editor = struct {
     allocator: std.mem.Allocator,
@@ -520,11 +540,11 @@ pub const Editor = struct {
     pub fn openView(self: *Editor, title_: []const u8, text: []const u8, like: ?[]const u8) ?*File {
         const created = self.newFile() catch return null;
         created.role = .diff;
-        created.title = self.allocator.dupe(u8, title_) catch null;
+        created.set(.title, title_) catch {};
         created.doc.load(text) catch {};
         created.doc.read_only = true;
         if (like) |path| if (language.detect(self.languages, path, "")) |rules| {
-            created.language = self.allocator.dupe(u8, rules.grammar.name) catch null;
+            created.set(.language, rules.grammar.name) catch {};
         };
         self.applyLanguage(created);
         self.place(created, false) catch return null;
@@ -541,15 +561,13 @@ pub const Editor = struct {
     pub fn openCommitMessage(self: *Editor, text: []const u8, amend: bool) void {
         const message = self.commitMessage() orelse blk: {
             const created = self.newFile() catch return;
-            created.language = self.allocator.dupe(u8, "Git Commit") catch null;
+            created.set(.language, "Git Commit") catch {};
             self.applyLanguage(created);
             self.place(created, false) catch return;
             break :blk created;
         };
         message.role = .{ .commit = amend };
-        const title_ = self.allocator.dupe(u8, if (amend) "Amend commit" else "Commit message") catch return;
-        if (message.title) |old| self.allocator.free(old);
-        message.title = title_;
+        message.set(.title, if (amend) "Amend commit" else "Commit message") catch return;
         if (amend) {
             message.doc.load(text) catch {};
             message.doc.cursor = .{ .pos = message.doc.buffer.len() };
@@ -623,8 +641,7 @@ pub const Editor = struct {
     /// Moves to the next tab of the active pane, or the previous one.
     pub fn cycleTab(self: *Editor, step: isize) void {
         const pane = self.pane.pane();
-        const count: isize = @intCast(pane.tabs.items.len);
-        self.switchTo(self.pane, @intCast(@mod(@as(isize, @intCast(pane.active)) + step, count)));
+        self.switchTo(self.pane, cycled(pane.active, step, pane.tabs.items.len));
     }
 
     /// Splits the active pane. The new pane shows the same file.
@@ -651,9 +668,8 @@ pub const Editor = struct {
         while (leaves.next()) |node| : (count += 1) {
             if (node == self.pane) at = count;
         }
-        const target: usize = @intCast(@mod(@as(isize, @intCast(at)) + step, @as(isize, @intCast(count))));
         leaves = self.root.leaves();
-        for (0..target) |_| _ = leaves.next();
+        for (0..cycled(at, step, count)) |_| _ = leaves.next();
         const next = leaves.next().?;
         self.switchTo(next, next.pane().active);
         self.focus = .editor;
@@ -752,7 +768,7 @@ pub const Editor = struct {
                 switch (picked.pick) {
                     .open_file => self.open(picked.path),
                     .save_file => {
-                        self.file().setPath(picked.path) catch |err| {
+                        self.file().set(.path, picked.path) catch |err| {
                             self.notify("Could not save: {t}", .{err});
                             return null;
                         };
@@ -806,7 +822,7 @@ pub const Editor = struct {
             if (!fs.within(path, old)) continue;
             const moved = std.mem.concat(self.allocator, u8, &.{ new, path[old.len..] }) catch continue;
             defer self.allocator.free(moved);
-            item.setPath(moved) catch {};
+            item.set(.path, moved) catch {};
             self.applyLanguage(item);
         }
     }
@@ -1009,7 +1025,7 @@ pub const Editor = struct {
         const files_ = self.loader.names(arena, config.grammar_folder) catch &.{};
         for (files_) |file_| {
             const path = std.fmt.allocPrint(arena, config.grammar_folder ++ "/{s}", .{file_}) catch continue;
-            const grammar = self.loader.load(@import("../syntax/grammar.zig").Grammar, arena, path, .{ .name = "" }, self);
+            const grammar = self.loader.load(grammar_zig.Grammar, arena, path, .{ .name = "" }, self);
             if (grammar.name.len == 0) {
                 self.notify("{s}.zon: no .name", .{path});
                 continue;
@@ -1036,9 +1052,7 @@ pub const Editor = struct {
         const found = language.byName(self.languages, chosen);
         if (found == null and !std.ascii.eqlIgnoreCase(chosen, plain_text)) return self.notify("No language named {s}", .{chosen});
         const target = self.file();
-        const copy_ = self.allocator.dupe(u8, if (found) |rules| rules.grammar.name else plain_text) catch return;
-        if (target.language) |old| self.allocator.free(old);
-        target.language = copy_;
+        target.set(.language, if (found) |rules| rules.grammar.name else plain_text) catch return;
         self.applyLanguage(target);
     }
 

@@ -286,7 +286,7 @@ pub const Workbench = struct {
         const editor = self.editor;
         const command = keymap.lookup(editor.bindings, press.key, press.mods);
         if (self.prompt.kind) |kind| {
-            if (command) |found| if (kind == .find or kind == .replace) {
+            if (command) |found| if (kind.finds()) {
                 if (worksInFind(found)) {
                     self.swallow_text = true;
                     return self.run(found);
@@ -327,7 +327,7 @@ pub const Workbench = struct {
     fn ask(self: *Workbench, kind: editor_zig.PromptKind) void {
         const editor = self.editor;
         const find = &editor.find;
-        if (kind != .find and kind != .replace) self.endFind();
+        if (!kind.finds()) self.endFind();
         self.replacing = false;
         const label: []const u8, const initial: []const u8 = switch (kind) {
             .find, .replace => blk: {
@@ -363,7 +363,7 @@ pub const Workbench = struct {
     fn submitted(self: *Workbench, kind: editor_zig.PromptKind, text: []const u8, shift: bool) Outcome {
         const editor = self.editor;
         switch (kind) {
-            .new_file, .new_folder, .rename => self.files.submit(text),
+            .new_file, .new_folder, .rename => self.files.submit(kind, text),
             .find => {
                 if (!self.replacing) return self.run(if (shift) .find_prev else .find_next);
                 self.ask(.replace);
@@ -391,7 +391,7 @@ pub const Workbench = struct {
     /// "3 of 12" for find and replace, and the options.
     fn promptNotes(self: *Workbench, buffer: []u8, notes: *[3]prompt_zig.Note, theme: *const theme_zig.Theme) []const prompt_zig.Note {
         const kind = self.prompt.kind orelse return &.{};
-        if (kind != .find and kind != .replace) return &.{};
+        if (!kind.finds()) return &.{};
         const find = &self.editor.find;
         const count = find.matches.items.len;
         const counted = if (find.needle.items.len == 0)

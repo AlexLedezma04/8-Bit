@@ -26,6 +26,7 @@ const Minimap = @import("../widgets/minimap.zig").Minimap;
 const commands = @import("../../editor/commands.zig");
 const Color = @import("../theme.zig").Color;
 const Event = @import("../../platform/event.zig").Event;
+const diff = @import("../../git/diff.zig");
 const syntax = @import("../../syntax/syntax.zig");
 const Style = @import("../../syntax/grammar.zig").Style;
 
@@ -38,7 +39,6 @@ const Ink = struct {
         return .{ .style = span.style, .embedded = span.embedded };
     }
 };
-const diff = @import("../../git/diff.zig");
 
 pub const EditorView = struct {
     editor: *Editor,
@@ -171,9 +171,7 @@ pub const EditorView = struct {
         switch (event) {
             .mouse_down => |mouse| {
                 for (self.splitters.items) |splitter| {
-                    const line = splitter.line;
-                    const grip: Rect = .{ .x = line.x - layout.Frame.grip, .y = line.y - layout.Frame.grip, .w = line.w + 2 * layout.Frame.grip, .h = line.h + 2 * layout.Frame.grip };
-                    if (grip.contains(mouse.x, mouse.y)) {
+                    if (splitter.line.grow(layout.Frame.grip).contains(mouse.x, mouse.y)) {
                         self.drag = .{ .split = splitter.split };
                         return .yes;
                     }
