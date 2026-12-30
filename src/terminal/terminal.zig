@@ -5,7 +5,8 @@ const std = @import("std");
 const vt = @import("vt.zig");
 const Grid = @import("grid.zig").Grid;
 const keys = @import("keys.zig");
-const KeyPress = @import("../platform/event.zig").KeyPress;
+const event = @import("../platform/event.zig");
+const KeyPress = event.KeyPress;
 
 /// Where keys and the size go: the pty, or a test double.
 pub const Port = struct {
@@ -58,8 +59,9 @@ pub const Session = struct {
         /// DECCKM: arrows send `ESC O`.
         app_cursor: bool = false,
         bracketed_paste: bool = false,
-        /// Mouse reports (modes 1000, 1002, 1003).
-        mouse: bool = false,
+        /// Mouse reports (modes 1000, 1002, 1003). Each has those before it
+        /// too; a drag is a move with a button held.
+        mouse: enum { none, clicks, drags, moves } = .none,
         /// Mouse reports as `CSI < ... M` (mode 1006), else the X10 bytes.
         sgr_mouse: bool = false,
     };
@@ -80,6 +82,7 @@ pub const Session = struct {
     /// The shell exited.
     pub fn end(self: *Session) void {
         self.ended = true;
+        self.modes = .{};
         self.output("\x1b[0m\r\n[Process ended. Enter closes it.]");
         self.grid.cursor_visible = false;
     }
@@ -92,19 +95,40 @@ pub const Session = struct {
         return true;
     }
 
+    /// The program asks for the mouse. If not, a drag selects and the wheel
+    /// scrolls back.
+    pub fn takesMouse(self: *const Session) bool {
+        return self.modes.mouse != .none;
+    }
+
     /// Sends `rows` wheel steps at a zero-based cell, positive away from
-    /// the user. False when the program does not ask for the mouse, so the
-    /// wheel scrolls back instead.
-    pub fn wheel(self: *Session, rows: isize, col: usize, row: usize) bool {
-        if (!self.modes.mouse) return false;
-        const button: usize = if (rows > 0) 64 else 65;
-        var buffer: [32]u8 = undefined;
-        const report = if (self.modes.sgr_mouse)
-            std.fmt.bufPrint(&buffer, "\x1b[<{d};{d};{d}M", .{ button, col + 1, row + 1 }) catch unreachable
-        else
-            std.fmt.bufPrint(&buffer, "\x1b[M{c}{c}{c}", .{ x10(button), x10(col + 1), x10(row + 1) }) catch unreachable;
-        for (0..@abs(rows)) |_| self.port.write(report);
-        return true;
+    /// the user.
+    pub fn wheel(self: *Session, rows: isize, cell: [2]usize) void {
+        for (0..@abs(rows)) |_| self.report(if (rows > 0) 64 else 65, false, cell);
+    }
+
+    /// Sends what the mouse did at a zero-based cell, if the program asks
+    /// for that much. `button` is null for a move with none held.
+    pub fn mouse(self: *Session, action: enum { press, release, move }, button: ?event.MouseButton, mods: event.Mods, cell: [2]usize) void {
+        const asked = self.modes.mouse;
+        const wanted = if (action != .move) asked != .none else if (button != null) asked == .drags or asked == .moves else asked == .moves;
+        if (!wanted) return;
+        var code: usize = if (button) |held| @backingInt(held) else 3;
+        if (mods.shift) code += 4;
+        if (mods.alt) code += 8;
+        if (mods.ctrl) code += 16;
+        if (action == .move) code += 32;
+        self.report(code, action == .release, cell);
+    }
+
+    /// X10 reports do not say which button was let go.
+    fn report(self: *Session, code: usize, release: bool, cell: [2]usize) void {
+        const col, const row = cell;
+        if (self.modes.sgr_mouse) {
+            self.reply("\x1b[<{d};{d};{d}{c}", .{ code, col + 1, row + 1, @as(u8, if (release) 'm' else 'M') });
+        } else {
+            self.reply("\x1b[M{c}{c}{c}", .{ x10(if (release) code | 3 else code), x10(col + 1), x10(row + 1) });
+        }
     }
 
     /// A number as one byte of an X10 report, which stops at 223.
@@ -268,7 +292,9 @@ const Handler = struct {
                 grid.setAlternate(false);
                 grid.restoreCursor();
             },
-            1000, 1002, 1003 => session.modes.mouse = on,
+            1000 => session.modes.mouse = if (on) .clicks else .none,
+            1002 => session.modes.mouse = if (on) .drags else .none,
+            1003 => session.modes.mouse = if (on) .moves else .none,
             1006 => session.modes.sgr_mouse = on,
             2004 => session.modes.bracketed_paste = on,
             else => {},
@@ -368,18 +394,55 @@ test "the wheel goes to a program that asks for the mouse" {
     defer port.deinit();
     var session: Session = try .init(testing.allocator, .of(FakePort, &port), 10, 3, 100);
     defer session.deinit();
-    try testing.expect(!session.wheel(1, 0, 0));
+    try testing.expect(!session.takesMouse());
 
     session.output("\x1b[?1000h");
-    try testing.expect(session.wheel(1, 2, 1));
+    try testing.expect(session.takesMouse());
+    session.wheel(1, .{ 2, 1 });
     try testing.expectEqualStrings("\x1b[M`#\"", port.sent.items);
     port.sent.clearRetainingCapacity();
     session.output("\x1b[?1002h\x1b[?1006h");
-    try testing.expect(session.wheel(-2, 4, 0));
+    session.wheel(-2, .{ 4, 0 });
     try testing.expectEqualStrings("\x1b[<65;5;1M\x1b[<65;5;1M", port.sent.items);
 
     session.output("\x1b[?1000l");
-    try testing.expect(!session.wheel(1, 0, 0));
+    try testing.expect(!session.takesMouse());
+}
+
+test "clicks, drags and moves go to a program as far as it asks for them" {
+    var port: FakePort = .{};
+    defer port.deinit();
+    var session: Session = try .init(testing.allocator, .of(FakePort, &port), 10, 3, 100);
+    defer session.deinit();
+    const Case = struct { modes: []const u8, sent: []const u8 };
+    for ([_]Case{
+        .{ .modes = "", .sent = "" },
+        .{ .modes = "\x1b[?1006h", .sent = "" },
+        .{ .modes = "\x1b[?1000h", .sent = "\x1b[<0;3;2M\x1b[<0;4;2m" },
+        .{ .modes = "\x1b[?1002h", .sent = "\x1b[<0;3;2M\x1b[<32;4;2M\x1b[<0;4;2m" },
+        // Like Claude Code: the last one counts.
+        .{ .modes = "\x1b[?1000h\x1b[?1002h\x1b[?1003h", .sent = "\x1b[<0;3;2M\x1b[<32;4;2M\x1b[<0;4;2m\x1b[<35;5;2M" },
+        // Without mode 1006, bytes from 32 on; 3 is any button let go.
+        .{ .modes = "\x1b[?1003h\x1b[?1006l", .sent = "\x1b[M #\"\x1b[M@$\"\x1b[M#$\"\x1b[MC%\"" },
+        .{ .modes = "\x1b[?1003l", .sent = "" },
+    }) |case| {
+        session.output(case.modes);
+        port.sent.clearRetainingCapacity();
+        session.mouse(.press, .left, .{}, .{ 2, 1 });
+        session.mouse(.move, .left, .{}, .{ 3, 1 });
+        session.mouse(.release, .left, .{}, .{ 3, 1 });
+        session.mouse(.move, null, .{}, .{ 4, 1 });
+        try testing.expectEqualStrings(case.sent, port.sent.items);
+    }
+
+    session.output("\x1b[?1000h\x1b[?1006h");
+    port.sent.clearRetainingCapacity();
+    session.mouse(.press, .middle, .{ .alt = true }, .{ 0, 0 });
+    session.mouse(.release, .right, .{ .ctrl = true }, .{ 0, 0 });
+    try testing.expectEqualStrings("\x1b[<9;1;1M\x1b[<18;1;1m", port.sent.items);
+    // The mouse is free again once the program is gone.
+    session.end();
+    try testing.expect(!session.takesMouse());
 }
 
 test "resize goes to the shell; an ended shell says so" {
