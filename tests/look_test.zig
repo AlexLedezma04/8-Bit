@@ -55,7 +55,7 @@ test "the logo shows while no file is open" {
     session.editor.open(session.path("b.txt"));
     session.draw();
     try testing.expectEqual(@as(usize, 0), session.recorder.logos);
-    _ = session.editor.closeFolder();
+    _ = session.press("ctrl+shift+w");
     session.draw();
     try testing.expectEqual(@as(usize, 1), session.recorder.logos);
 }
@@ -86,7 +86,7 @@ test "the recent folders of the welcome screen have no selected row" {
     var session: Session = undefined;
     try session.init();
     defer session.deinit();
-    _ = session.editor.closeFolder();
+    _ = session.press("ctrl+shift+w");
     session.draw();
     try testing.expect(session.editor.folder == null and session.editor.empty() and session.shared.recent.items.len > 0);
     const theme = &session.workbench.theme;

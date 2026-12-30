@@ -6,22 +6,24 @@ const Window = @import("window.zig").Window;
 const editor = @import("../editor/editor.zig");
 const Pick = editor.Pick;
 const Posted = editor.Posted;
-
-const Mailbox = editor.Mailbox;
+const Dialogs = editor.Dialogs;
 
 /// Where dialog results go. Set once, before the first `show`.
-var results: *Mailbox = undefined;
+var results: *Dialogs = undefined;
 
-const picks = std.enums.values(Pick);
+/// What a dialog is for and which project asked. SDL keeps it as a pointer
+/// that nobody follows, so there is nothing to free.
+const Asked = packed struct(u64) { project: u32, pick: u32 };
 
-pub fn init(mailbox: *Mailbox) void {
+pub fn init(mailbox: *Dialogs) void {
     results = mailbox;
 }
 
 /// Shows a dialog and returns at once. The result is posted to the mailbox,
 /// because SDL may call back on another thread.
-pub fn show(pick: Pick, window: *const Window) void {
-    const context: ?*anyopaque = @constCast(&picks[@backingInt(pick)]);
+pub fn show(pick: Pick, project: u32, window: *const Window) void {
+    const asked: Asked = .{ .project = project, .pick = @backingInt(pick) };
+    const context: ?*anyopaque = @ptrFromInt(@as(u64, @bitCast(asked)));
     switch (pick) {
         .open_file => c.SDL_ShowOpenFileDialog(onResult, context, window.handle, null, 0, null, false),
         .save_file => c.SDL_ShowSaveFileDialog(onResult, context, window.handle, null, 0, null),
@@ -32,18 +34,15 @@ pub fn show(pick: Pick, window: *const Window) void {
 /// `files` is null on an error. When the user cancelled it is empty, or
 /// holds one empty path (zenity).
 fn onResult(context: ?*anyopaque, files: [*c]const [*c]const u8, _: c_int) callconv(.c) void {
-    const pick: *const Pick = @ptrCast(@alignCast(context));
+    const asked: Asked = @bitCast(@as(u64, @intFromPtr(context)));
     const allocator = results.allocator;
     const posted: Posted = if (files == null)
         .dialog_failed
     else if (files[0] == null or files[0][0] == 0)
         .cancelled
     else
-        .{ .picked = .{ .pick = pick.*, .path = allocator.dupe(u8, std.mem.span(files[0])) catch return } };
-    results.post(posted) catch switch (posted) {
-        .picked => |picked| allocator.free(picked.path),
-        else => {},
-    };
+        .{ .picked = .{ .pick = @fromBackingInt(@intCast(asked.pick)), .path = allocator.dupe(u8, std.mem.span(files[0])) catch return } };
+    results.post(.{ .project = asked.project, .posted = posted }) catch posted.deinit(allocator);
 }
 
 const Button = struct { answer: editor.Answer, text: [*:0]const u8 };

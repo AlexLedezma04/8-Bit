@@ -1,9 +1,10 @@
 //! The UI: layout math, the canvas and panel interfaces, widgets, panels and
-//! the workbench. All of it draws on a `Canvas`, so none of it needs SDL.
+//! the workbench and the list of projects. All of it draws on a `Canvas`, so none of it needs SDL.
 
 pub const canvas = @import("canvas.zig");
 pub const layout = @import("layout.zig");
 pub const panel = @import("panel.zig");
+pub const projects = @import("projects.zig");
 pub const theme = @import("theme.zig");
 pub const workbench = @import("workbench.zig");
 pub const list = @import("widgets/list.zig");

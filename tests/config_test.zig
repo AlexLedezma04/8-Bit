@@ -4,37 +4,44 @@ const std = @import("std");
 const app = @import("8-bit");
 
 const testing = std.testing;
-const Editor = app.editor.editor.Editor;
-const Shared = app.editor.shared.Shared;
+const Projects = app.ui.projects.Projects;
 const run = app.editor.commands.run;
 const keymap = app.editor.keymap;
 const theme = app.ui.theme;
 const fs = app.platform.fs;
 const expectText = app.core.buffer.expectText;
 
-/// An editor whose config folder is a temporary folder.
+fn noWake() void {}
+
+/// The app with a temporary folder as its config folder.
 const Session = struct {
     tmp: testing.TmpDir,
-    shared: Shared,
-    editor: Editor,
+    projects: Projects,
+    editor: *app.editor.editor.Editor,
     dir: [128]u8 = undefined,
     path_buffer: [192]u8 = undefined,
 
     fn init(self: *Session) !void {
-        self.* = .{ .tmp = testing.tmpDir(.{}), .shared = .init(testing.allocator, testing.io), .editor = undefined };
-        self.editor = try .init(&self.shared);
-        self.shared.loader.dir = std.fmt.bufPrint(&self.dir, ".zig-cache/tmp/{s}", .{self.tmp.sub_path}) catch unreachable;
-        self.editor.reloadConfig();
+        self.* = .{ .tmp = testing.tmpDir(.{}), .projects = undefined, .editor = undefined };
+        try self.projects.init(testing.allocator, testing.io, noWake);
+        self.editor = &self.projects.current().editor;
+        self.projects.shared.loader.dir = std.fmt.bufPrint(&self.dir, ".zig-cache/tmp/{s}", .{self.tmp.sub_path}) catch unreachable;
+        self.reload();
+    }
+
+    /// As when a file of the config folder is saved.
+    fn reload(self: *Session) void {
+        self.projects.shared.config_changed = true;
+        _ = self.projects.handle(.redraw);
     }
 
     fn deinit(self: *Session) void {
-        self.editor.deinit();
-        self.shared.deinit();
+        self.projects.deinit();
         self.tmp.cleanup();
     }
 
     fn path(self: *Session, name: []const u8) []const u8 {
-        return std.fmt.bufPrint(&self.path_buffer, "{s}/{s}", .{ self.shared.loader.dir.?, name }) catch unreachable;
+        return std.fmt.bufPrint(&self.path_buffer, "{s}/{s}", .{ self.projects.shared.loader.dir.?, name }) catch unreachable;
     }
 
     fn write(self: *Session, name: []const u8, text: []const u8) !void {
@@ -47,17 +54,17 @@ const Session = struct {
 
     /// Replaces the open document's text, as if typed after Ctrl+A.
     fn retype(self: *Session, text: []const u8) void {
-        _ = run(&self.editor, .select_all);
+        _ = run(self.editor, .select_all);
         self.editor.paste(text);
     }
 
     fn press(self: *Session, key: []const u8) ?app.editor.editor.Request {
-        const combo = keymap.parseKey(key).?;
-        return run(&self.editor, keymap.lookup(self.shared.bindings, combo.key, combo.mods).?);
+        return self.projects.handle(.{ .key = keymap.parseKey(key).? }).request;
     }
 
     fn loadTheme(self: *Session) theme.Theme {
-        return theme.load(self.shared.loader, self.shared.arena.allocator(), self.shared.settings.theme, &self.editor);
+        const shared = &self.projects.shared;
+        return theme.load(shared.loader, shared.arena.allocator(), shared.settings.theme, self.editor);
     }
 };
 
@@ -65,7 +72,7 @@ test "open settings with Ctrl+, , change them, save, and they apply at once" {
     var session: Session = undefined;
     try session.init();
     defer session.deinit();
-    const editor = &session.editor;
+    const editor = session.editor;
 
     // The first time, the file is made from the built-in settings.
     _ = session.press("ctrl+,");
@@ -97,10 +104,10 @@ test "a bad settings file reports its line and keeps the defaults" {
     var session: Session = undefined;
     try session.init();
     defer session.deinit();
-    const editor = &session.editor;
+    const editor = session.editor;
 
     try session.write("settings.zon", ".{\n    .tab_width = 2,\n    .wrap = \"yes\",\n}");
-    editor.reloadConfig();
+    session.reload();
     try testing.expectStringStartsWith(editor.lastMessage().?, "settings.zon:3: ");
     try testing.expectEqual(@as(usize, 4), editor.doc().tab_width);
     try testing.expect(!editor.view().wrap);
@@ -110,7 +117,7 @@ test "Alt+Shift+T switches themes, the settings file remembers it, and user them
     var session: Session = undefined;
     try session.init();
     defer session.deinit();
-    const editor = &session.editor;
+    const editor = session.editor;
 
     try testing.expectEqual(app.ui.theme.Color.rgb(0x1e1f22), session.loadTheme().background);
     _ = session.press("alt+shift+t");
@@ -135,7 +142,7 @@ test "Alt+Shift+T switches themes, the settings file remembers it, and user them
 
     // A theme that does not exist: a message and the dark theme.
     try session.write("settings.zon", ".{ .theme = \"gone\" }");
-    editor.reloadConfig();
+    session.reload();
     try testing.expectEqual(app.ui.theme.Color.rgb(0x1e1f22), session.loadTheme().background);
     try testing.expectEqualStrings("No themes/gone.zon", editor.lastMessage().?);
 }
@@ -144,7 +151,7 @@ test "keymap.zon bindings win over the defaults; bad names show a message" {
     var session: Session = undefined;
     try session.init();
     defer session.deinit();
-    const editor = &session.editor;
+    const editor = session.editor;
     try editor.doc().load("one\ntwo");
 
     try session.write("keymap.zon",
@@ -153,7 +160,7 @@ test "keymap.zon bindings win over the defaults; bad names show a message" {
         \\    .{ .key = "ctrl+a", .command = "move_file_end" },
         \\}
     );
-    editor.reloadConfig();
+    session.reload();
     _ = session.press("ctrl+shift+k");
     try testing.expectEqual(@as(usize, 7), editor.doc().cursor.selection().len());
     _ = session.press("ctrl+a");
@@ -164,10 +171,10 @@ test "keymap.zon bindings win over the defaults; bad names show a message" {
     try testing.expectEqual(@as(usize, 0), editor.doc().cursor.pos);
 
     try session.write("keymap.zon", ".{ .{ .key = \"hyper+x\", .command = \"save\" } }");
-    editor.reloadConfig();
+    session.reload();
     try testing.expectEqualStrings("keymap.zon: unknown key \"hyper+x\"", editor.lastMessage().?);
     try session.write("keymap.zon", ".{ .{ .key = \"f5\", .command = \"fly\" } }");
-    editor.reloadConfig();
+    session.reload();
     try testing.expectEqualStrings("keymap.zon: unknown command \"fly\"", editor.lastMessage().?);
     try testing.expectEqual(keymap.default.len, editor.shared.bindings.len);
     try expectText(&editor.doc().buffer, "one\ntwo");

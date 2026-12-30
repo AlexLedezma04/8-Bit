@@ -7,6 +7,7 @@ const keymap = @import("keymap.zig");
 const grammar_zig = @import("../syntax/grammar.zig");
 const Rules = grammar_zig.Rules;
 const language = @import("../syntax/language.zig");
+const fs = @import("../platform/fs.zig");
 
 /// The language of a file without a grammar.
 pub const plain_text = "Plain Text";
@@ -34,6 +35,10 @@ pub const Shared = struct {
     recent: std.ArrayList([]u8) = .empty,
     /// Current time. The main loop sets it before it passes on input.
     now_ms: u64 = 0,
+    /// A file of the config folder was saved. `Projects` calls `reload`.
+    config_changed: bool = false,
+    /// What `state.zon` keeps has changed. `Projects` writes it.
+    state_changed: bool = false,
     /// The environment the shells of terminals get.
     environ: ?*const std.process.Environ.Map = null,
 
@@ -42,7 +47,7 @@ pub const Shared = struct {
     const max_recent = 10;
 
     /// With the built-in settings. Set `loader.dir` and call `reload` to use
-    /// the user's files.
+    /// the user's.
     pub fn init(allocator: std.mem.Allocator, io: std.Io) Shared {
         var self: Shared = .{
             .allocator = allocator,
@@ -115,6 +120,27 @@ pub const Shared = struct {
 
     pub fn forgetRecent(self: *Shared, index: usize) void {
         self.allocator.free(self.recent.orderedRemove(index));
+        self.state_changed = true;
+    }
+
+    /// Switches to the next theme and remembers it in the settings file.
+    pub fn nextTheme(self: *Shared, notifier: anytype) !void {
+        const arena = self.arena.allocator();
+        const names = try self.loader.names(arena, config.theme_folder);
+        var next: usize = 0;
+        for (names, 1..) |theme, after| {
+            if (std.mem.eql(u8, theme, self.settings.theme)) next = after % names.len;
+        }
+        var buffer: [std.fs.max_path_bytes]u8 = undefined;
+        const path = self.loader.path(&buffer, "settings") orelse {
+            self.settings.theme = names[next];
+            self.version +%= 1;
+            return;
+        };
+        const value = try std.fmt.allocPrint(arena, "\"{s}\"", .{names[next]});
+        const text = try config.setField(arena, self.loader.source(arena, "settings", notifier).?, "theme", value);
+        try fs.write(self.io, path, &.{text});
+        self.config_changed = true;
     }
 };
 

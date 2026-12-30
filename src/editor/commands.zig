@@ -94,6 +94,8 @@ pub const Command = enum {
     file_history,
     toggle_terminal,
     new_terminal,
+    next_project,
+    prev_project,
 
     pub fn fromName(name: []const u8) ?Command {
         return std.meta.stringToEnum(Command, name);
@@ -107,7 +109,8 @@ pub fn run(editor: *Editor, command: Command) ?Request {
         editor.notify("{t} failed: {t}", .{ command, err });
         break :blk null;
     };
-    editor.afterEdit();
+    // Showing another project leaves this one as it is scrolled.
+    if (request == null or request.? != .project) editor.afterEdit();
     return request;
 }
 
@@ -186,7 +189,7 @@ fn execute(editor: *Editor, command: Command) !?Request {
         .close_folder => return editor.closeFolder(),
         .save => return editor.save(),
         .save_as => return .{ .pick = .save_file },
-        .quit => return editor.quit(),
+        .quit => return .quit,
         .goto_line => return .{ .prompt = .goto_line },
         .find => return .{ .prompt = .find },
         .replace => return .{ .prompt = .replace },
@@ -206,7 +209,7 @@ fn execute(editor: *Editor, command: Command) !?Request {
         .zoom_out => editor.shared.setZoom(@as(i32, editor.shared.zoom) - 1),
         .zoom_reset => editor.shared.setZoom(editor.shared.default_zoom),
         .open_settings => try editor.openSettings(),
-        .next_theme => try editor.nextTheme(),
+        .next_theme => try editor.shared.nextTheme(editor),
         .new_file => try editor.newTab(),
         .close_tab => return editor.closeTab(editor.pane.pane().active),
         .next_tab => editor.cycleTab(1),
@@ -230,6 +233,8 @@ fn execute(editor: *Editor, command: Command) !?Request {
         .file_history => editor.fileHistory(),
         .toggle_terminal => editor.toggleTerminal(),
         .new_terminal => editor.openTerminal(),
+        .next_project => return .{ .project = .{ .step = 1 } },
+        .prev_project => return .{ .project = .{ .step = -1 } },
     }
     return null;
 }

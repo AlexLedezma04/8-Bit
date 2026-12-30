@@ -1,4 +1,4 @@
-//! Wires platform, editor and UI together.
+//! Wires the platform and the open projects together.
 const std = @import("std");
 const Window = @import("platform/window.zig").Window;
 const Renderer = @import("platform/renderer.zig").Renderer;
@@ -7,65 +7,61 @@ const clipboard = @import("platform/clipboard.zig");
 const dialog = @import("platform/dialog.zig");
 const fs = @import("platform/fs.zig");
 const png = @import("platform/png.zig");
-const editor_zig = @import("editor/editor.zig");
-const Editor = editor_zig.Editor;
+const Request = @import("editor/editor.zig").Request;
 const Shared = @import("editor/shared.zig").Shared;
-const Request = editor_zig.Request;
-const Workbench = @import("ui/workbench.zig").Workbench;
+const Projects = @import("ui/projects.zig").Projects;
 
 const App = struct {
     window: Window,
     renderer: Renderer,
-    shared: Shared,
-    editor: Editor,
-    workbench: Workbench,
-    mailbox: editor_zig.Mailbox,
+    projects: Projects,
     quit: bool = false,
 
     const receive_ms = 10;
 
     fn draw(self: *App) void {
+        const projects = &self.projects;
         var title: [128]u8 = undefined;
-        self.window.setTitle(self.editor.title(&title));
-        self.window.setCursor(if (self.workbench.edgeCursor()) |edge| switch (edge) {
+        self.window.setTitle(projects.current().editor.title(&title));
+        self.window.setCursor(if (projects.current().workbench.edgeCursor()) |edge| switch (edge) {
             .sidebar => .resize_x,
             .bottom => .resize_y,
         } else null);
         const size = self.renderer.outputSize();
-        self.renderer.setZoom(self.shared.zoom);
-        self.workbench.width = size.w;
-        self.workbench.height = size.h;
-        self.workbench.density = self.window.pixelDensity();
-        self.workbench.draw(self.renderer.canvas());
+        self.renderer.setZoom(projects.shared.zoom);
+        projects.width = size.w;
+        projects.height = size.h;
+        projects.density = self.window.pixelDensity();
+        projects.draw(self.renderer.canvas());
         self.renderer.present();
     }
 
     /// Takes what background threads posted, for a moment at most: a
     /// terminal that never stops must not keep the window from drawing and
-    /// reading keys. True when something was taken.
+    /// reading keys. True when something on screen may have changed.
     fn receive(self: *App) bool {
         const end = input.now() + receive_ms;
-        var taken = false;
-        while (self.mailbox.take()) |posted| {
-            self.fulfil(self.editor.receive(posted));
-            taken = true;
+        var used = false;
+        while (self.projects.receive()) |handled| {
+            self.fulfil(handled.request);
+            if (handled.used) used = true;
             if (input.now() < end) continue;
             input.wake();
             break;
         }
-        return taken;
+        return used;
     }
 
     /// Returns false when the event cannot have changed what is on screen.
     fn handle(self: *App, ev: @import("platform/event.zig").Event) bool {
         // `receive` comes after the events.
         if (ev == .wake) return false;
-        const handled = self.workbench.handle(ev);
+        const handled = self.projects.handle(ev);
         self.fulfil(handled.request);
         return handled.used;
     }
 
-    /// Does what the editor asked for. An answer can lead to a new request.
+    /// Does what the projects ask for. An answer can lead to a new request.
     fn fulfil(self: *App, first: ?Request) void {
         var next = first;
         while (next) |request| next = switch (request) {
@@ -78,22 +74,26 @@ const App = struct {
                 break :blk null;
             },
             .paste => blk: {
-                const text = clipboard.get(self.editor.allocator) orelse break :blk null;
-                defer self.editor.allocator.free(text);
-                self.workbench.paste(text);
+                const allocator = self.projects.shared.allocator;
+                const text = clipboard.get(allocator) orelse break :blk null;
+                defer allocator.free(text);
+                self.projects.paste(text);
                 break :blk null;
             },
             .pick => |pick| blk: {
-                dialog.show(pick, &self.window);
+                dialog.show(pick, self.projects.current().id, &self.window);
                 break :blk null;
             },
-            .prompt => unreachable, // opened by the workbench
+            // Done by the workbench and by `Projects`.
+            .prompt, .project => unreachable,
             .ask => |question| blk: {
+                // The question waits for its answer: show what it is about.
+                self.draw();
                 const answer = dialog.ask(&self.window, question.question, question.name);
                 // The question can have been open for long.
-                self.shared.now_ms = input.now();
-                if (answer == null) self.editor.notify("Could not show a message box", .{});
-                break :blk self.workbench.answer(question.question, answer orelse .cancel);
+                self.projects.shared.now_ms = input.now();
+                if (answer == null) self.projects.current().editor.notify("Could not show a message box", .{});
+                break :blk self.projects.answer(question.question, answer orelse .cancel);
             },
         };
     }
@@ -119,48 +119,37 @@ pub fn main(init: std.process.Init) !void {
     var app: App = .{
         .window = window,
         .renderer = renderer,
-        .shared = .init(init.gpa, init.io),
-        .editor = undefined,
-        .workbench = undefined,
-        .mailbox = .{ .allocator = init.gpa, .io = init.io, .wake = input.wake },
+        .projects = undefined,
     };
-    defer app.mailbox.deinit();
-    defer app.shared.deinit();
-    app.editor = try .init(&app.shared);
-    defer app.editor.deinit();
-    app.workbench.init(&app.editor);
-    defer app.workbench.deinit();
-    dialog.init(&app.mailbox);
-    app.editor.mailbox = &app.mailbox;
-    app.shared.environ = init.environ_map;
+    const projects = &app.projects;
+    try projects.init(init.gpa, init.io, input.wake);
+    defer projects.deinit();
+    dialog.init(&projects.dialogs);
+    projects.shared.environ = init.environ_map;
 
     // A high-DPI screen starts at a matching zoom.
-    app.shared.screen_zoom = @intFromFloat(std.math.clamp(@round(app.window.displayScale()), Shared.min_zoom, Shared.max_zoom));
+    projects.shared.screen_zoom = @intFromFloat(std.math.clamp(@round(app.window.displayScale()), Shared.min_zoom, Shared.max_zoom));
     const config_dir = fs.configDir(init.gpa, init.environ_map);
     defer if (config_dir) |dir| init.gpa.free(dir);
-    app.shared.loader.dir = config_dir;
-    app.editor.reloadConfig();
-    app.editor.restore(args.len <= 1);
-    if (args.len > 1) {
-        if (fs.isDir(init.io, args[1])) app.editor.openFolder(args[1]) else app.editor.open(args[1]);
-    }
+    projects.shared.loader.dir = config_dir;
+    projects.start(if (args.len > 1) args[1] else null);
 
     // Sleep until an event comes, handle all waiting events, then draw one
     // frame only if something changed. Nothing runs while the user does
     // nothing; a pending git diff or a check of the disk only sets a timeout.
     var dirty = true;
     while (!app.quit) {
-        app.shared.now_ms = input.now();
-        if (app.editor.tick()) dirty = true;
+        projects.shared.now_ms = input.now();
+        if (projects.tick()) dirty = true;
         if (dirty) app.draw();
 
-        var next = input.wait(app.editor.timeLeft());
-        app.shared.now_ms = input.now();
+        var next = input.wait(projects.timeLeft());
+        projects.shared.now_ms = input.now();
         dirty = false;
         while (next) |ev| : (next = input.poll()) {
             if (app.handle(ev)) dirty = true;
             if (app.quit) break;
         }
-        if (app.receive()) dirty = true;
+        if (!app.quit and app.receive()) dirty = true;
     }
 }

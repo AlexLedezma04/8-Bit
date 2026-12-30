@@ -111,6 +111,8 @@ const others = [_]Binding{
     .{ .key = .char('t'), .mods = alt, .command = .toggle_terminal },
     .{ .key = .char('`'), .mods = ctrl_shift, .command = .new_terminal },
     .{ .key = .f12, .mods = alt_shift, .command = .new_terminal },
+    .{ .key = .page_down, .mods = alt, .command = .next_project },
+    .{ .key = .page_up, .mods = alt, .command = .prev_project },
 };
 
 pub const default = moves ++ selecting(moves) ++ others;

@@ -1,14 +1,15 @@
-//! A whole window for end to end tests: editor, workbench and a recording
+//! A whole window for end to end tests: the open projects and a recording
 //! canvas, with a real folder on disk that is a git repository, and a real
-//! shell for terminals. Driven by the events `main.zig` passes on.
+//! shell for terminals. Driven by the calls `main.zig` makes.
 const std = @import("std");
 const app = @import("8-bit");
 
 const testing = std.testing;
-const Editor = app.editor.editor.Editor;
+const editor_zig = app.editor.editor;
+const Editor = editor_zig.Editor;
+const Request = editor_zig.Request;
 const Shared = app.editor.shared.Shared;
-const Request = app.editor.editor.Request;
-const Mailbox = app.editor.editor.Mailbox;
+const Projects = app.ui.projects.Projects;
 const Workbench = app.ui.workbench.Workbench;
 const Recorder = app.ui.canvas.Recorder;
 const keymap = app.editor.keymap;
@@ -20,33 +21,32 @@ pub const shell = if (@import("builtin").os.tag == .windows) "cmd.exe" else "/bi
 pub const Session = struct {
     tmp: testing.TmpDir,
     env: std.process.Environ.Map,
-    shared: Shared,
-    editor: Editor,
-    mailbox: Mailbox,
-    workbench: Workbench,
+    projects: Projects,
+    shared: *Shared,
+    /// Of the project on screen when it was last drawn.
+    editor: *Editor,
+    workbench: *Workbench,
     recorder: Recorder,
-    folder: [128]u8 = undefined,
+    folder: [std.fs.max_path_bytes]u8 = undefined,
     folder_len: usize = 0,
-    path_buffer: [192]u8 = undefined,
+    path_buffer: [std.fs.max_path_bytes]u8 = undefined,
 
     /// A window of 800x600 with a folder open.
     pub fn init(self: *Session) !void {
         self.* = .{
             .tmp = testing.tmpDir(.{}),
             .env = try testing.environ.createMap(testing.allocator),
-            .shared = .init(testing.allocator, testing.io),
+            .projects = undefined,
+            .shared = &self.projects.shared,
             .editor = undefined,
-            .mailbox = .{ .allocator = testing.allocator, .io = testing.io, .wake = noWake },
             .workbench = undefined,
             .recorder = .{ .allocator = testing.allocator },
         };
-        self.editor = try .init(&self.shared);
         // The folder is inside this project's repository; git must not see it.
         const tmp_root = try std.Io.Dir.cwd().realPathFileAlloc(testing.io, ".zig-cache/tmp", testing.allocator);
         defer testing.allocator.free(tmp_root);
         try self.env.put("GIT_CEILING_DIRECTORIES", tmp_root);
-        self.start();
-        const folder = try std.fmt.bufPrint(&self.folder, ".zig-cache/tmp/{s}", .{self.tmp.sub_path});
+        const folder = try std.fmt.bufPrint(&self.folder, "{s}" ++ std.fs.path.sep_str ++ "{s}", .{ tmp_root, self.tmp.sub_path });
         self.folder_len = folder.len;
         try self.write("b.txt", "bee\n");
         try self.write("a/x.txt", "ex\n");
@@ -58,31 +58,52 @@ pub const Session = struct {
         }) |pair| {
             try self.git(&.{ "config", pair[0], pair[1] });
         }
-        self.editor.openFolder(folder);
-        self.draw();
+        try self.start(null, folder);
     }
 
-    fn start(self: *Session) void {
-        self.editor.mailbox = &self.mailbox;
+    /// Starts the app as `main.zig` does, with an argument or without.
+    fn start(self: *Session, config_dir: ?[]const u8, argument: ?[]const u8) !void {
+        try self.projects.init(testing.allocator, testing.io, noWake);
         self.shared.environ = &self.env;
+        self.shared.loader.dir = config_dir;
+        self.projects.start(argument);
         self.shared.settings.shell = shell;
-        self.workbench.init(&self.editor);
+        self.draw();
     }
 
-    /// Quits and starts again, as `main.zig` does without arguments: what
-    /// the config folder remembers comes back.
+    /// Quits and starts again without arguments: what the config folder
+    /// remembers comes back.
     pub fn restart(self: *Session) !void {
+        return self.restartWith(null);
+    }
+
+    pub fn restartWith(self: *Session, argument: ?[]const u8) !void {
         const dir = self.shared.loader.dir;
-        self.workbench.deinit();
-        self.editor.deinit();
-        self.shared.deinit();
-        self.shared = .init(testing.allocator, testing.io);
-        self.editor = try .init(&self.shared);
-        self.shared.loader.dir = dir;
-        self.editor.reloadConfig();
-        self.editor.restore(true);
-        self.start();
-        self.draw();
+        self.projects.deinit();
+        try self.start(dir, argument);
+    }
+
+    /// Opens a folder, as picked in the dialog of Ctrl+Shift+O.
+    pub fn open(self: *Session, folder: []const u8) !void {
+        try testing.expectEqual(@as(?Request, null), try self.pick(.open_folder, folder));
+    }
+
+    /// A dialog the project on screen asked for was confirmed.
+    pub fn pick(self: *Session, kind: editor_zig.Pick, picked: []const u8) !?Request {
+        return self.dialog(self.projects.current().id, .{ .picked = .{ .pick = kind, .path = try testing.allocator.dupe(u8, picked) } });
+    }
+
+    /// The dialog that the project with this id asked for gives `result`.
+    pub fn dialog(self: *Session, project: u32, result: editor_zig.Posted) !?Request {
+        try self.projects.dialogs.post(.{ .project = project, .posted = result });
+        defer self.draw();
+        return self.projects.receive().?.request;
+    }
+
+    /// Presses a button of a message box.
+    pub fn answer(self: *Session, question: editor_zig.Question, choice: editor_zig.Answer) ?Request {
+        defer self.draw();
+        return self.projects.answer(question, choice);
     }
 
     pub fn folderPath(self: *const Session) []const u8 {
@@ -111,13 +132,13 @@ pub const Session = struct {
     pub fn waitForGit(self: *Session) ?Request {
         var request: ?Request = null;
         while (true) {
-            _ = self.editor.tick();
-            if (self.editor.git.jobs.items.len == 0) break;
-            const posted = self.mailbox.take() orelse {
+            _ = self.projects.tick();
+            if (self.projects.current().editor.git.jobs.items.len == 0) break;
+            const handled = self.projects.receive() orelse {
                 std.Thread.yield() catch {};
                 continue;
             };
-            if (self.editor.receive(posted)) |made| request = made;
+            if (handled.request) |made| request = made;
         }
         self.draw();
         return request;
@@ -125,10 +146,7 @@ pub const Session = struct {
 
     pub fn deinit(self: *Session) void {
         self.recorder.deinit();
-        self.workbench.deinit();
-        self.editor.deinit();
-        self.shared.deinit();
-        self.mailbox.deinit();
+        self.projects.deinit();
         self.env.deinit();
         self.tmp.cleanup();
     }
@@ -136,7 +154,7 @@ pub const Session = struct {
     /// A file of the folder, named as the file tree names it: with the OS
     /// separator after the folder, so paths compare equal on Windows too.
     pub fn path(self: *Session, name: []const u8) []const u8 {
-        const joined = std.fmt.bufPrint(&self.path_buffer, "{s}" ++ std.fs.path.sep_str ++ "{s}", .{ self.folder[0..self.folder_len], name }) catch unreachable;
+        const joined = std.fmt.bufPrint(&self.path_buffer, "{s}" ++ std.fs.path.sep_str ++ "{s}", .{ self.folderPath(), name }) catch unreachable;
         std.mem.replaceScalar(u8, joined[self.folder_len..], '/', std.fs.path.sep);
         return joined;
     }
@@ -147,11 +165,13 @@ pub const Session = struct {
 
     pub fn draw(self: *Session) void {
         self.recorder.clear();
-        self.workbench.draw(self.recorder.canvas());
+        self.projects.draw(self.recorder.canvas());
+        self.editor = &self.projects.current().editor;
+        self.workbench = &self.projects.current().workbench;
     }
 
     pub fn send(self: *Session, ev: app.platform.event.Event) ?Request {
-        const handled = self.workbench.handle(ev);
+        const handled = self.projects.handle(ev);
         self.draw();
         return handled.request;
     }
@@ -223,7 +243,7 @@ pub const Session = struct {
 
     /// Text drawn in the status bar, the last row of the window.
     pub fn inStatusBar(self: *const Session, part: []const u8) bool {
-        const bottom = self.workbench.height - app.ui.layout.Metrics.init(1).item();
+        const bottom = self.projects.height - app.ui.layout.Metrics.init(1).item();
         for (self.recorder.texts.items) |item| {
             if (item.y >= bottom and std.mem.indexOf(u8, item.text, part) != null) return true;
         }
@@ -247,11 +267,10 @@ pub const Session = struct {
                 std.debug.print("not on screen: {s}\n", .{part});
                 return error.Timeout;
             }
-            const posted = self.mailbox.take() orelse {
+            _ = self.projects.receive() orelse {
                 std.Thread.yield() catch {};
                 continue;
             };
-            _ = self.editor.receive(posted);
             self.draw();
         }
     }

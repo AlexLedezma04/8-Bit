@@ -11,6 +11,9 @@
   replace (match case, whole word), go to line, go to matching bracket,
   comment toggling, word wrap, zoom.
 - **Panes and tabs**: split right or down, move between panes, many files open.
+- **Projects**: many folders open in one window, each with its own files,
+  panes, terminals and git. Two or more get a row of tabs on top. All of them
+  come back on the next start.
 - **Syntax highlighting**: 97 languages (full list below), each one a small
   data file. Add your own without touching the code.
 - **Git built in**: new, edited and deleted files, commit and amend, change markers in the gutter,
@@ -23,7 +26,7 @@
   with the fonts installed on your system (fontconfig on Linux).
   Emoji are in color if a color emoji font is installed (on Debian and Ubuntu:
   `fonts-noto-color-emoji`; Windows and macOS have one).
-- **File tree** for the open folder.
+- **File tree** for each open folder.
 - **Themes**: dark and light included, or write your own.
 - **Windows, Linux and macOS** (15 or later), x86_64 and ARM64, X11 and Wayland.
 
@@ -146,8 +149,9 @@ In the terminal, `Cmd+C` and `Cmd+V` copy and paste.
 |---|---|
 | `Ctrl+N` | New file |
 | `Ctrl+O` | Open file |
-| `Ctrl+Shift+O` | Open folder |
-| `Ctrl+Shift+W` | Close folder |
+| `Ctrl+Shift+O` | Open folder, as one more project |
+| `Ctrl+Shift+W` | Close folder and its terminals |
+| `Alt+PageDown` / `Alt+PageUp` | Next / previous project |
 | `Ctrl+S` | Save |
 | `Ctrl+Shift+S` | Save as |
 | `Ctrl+,` | Open settings |

@@ -22,7 +22,7 @@ test "the minimap: a bar per word, the changes of the file, a press scrolls ther
     try session.init();
     defer session.deinit();
     const theme = &session.workbench.theme;
-    const editor = &session.editor;
+    const editor = session.editor;
     var text: std.ArrayList(u8) = .empty;
     defer text.deinit(testing.allocator);
     try text.appendSlice(testing.allocator, "ab  cd\n");

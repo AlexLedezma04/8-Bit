@@ -2,7 +2,9 @@
 //! next. Without a folder it is the welcome screen, with the recent folders
 //! newest first; a click or Enter opens one, its × or Delete removes it.
 const std = @import("std");
-const Editor = @import("../../editor/editor.zig").Editor;
+const editor_zig = @import("../../editor/editor.zig");
+const Editor = editor_zig.Editor;
+const Request = editor_zig.Request;
 const commands = @import("../../editor/commands.zig");
 const ctrl_name = @import("../../editor/keymap.zig").ctrl_name;
 const fs = @import("../../platform/fs.zig");
@@ -86,14 +88,15 @@ pub const Welcome = struct {
     }
 
     /// A folder that is gone is removed from the list instead.
-    fn openRecent(self: *Welcome, index: usize) void {
+    fn openRecent(self: *Welcome, index: usize) ?Request {
         const editor = self.editor;
         const path = editor.shared.recent.items[index];
         if (!fs.isDir(editor.io, path)) {
             editor.notify("Folder not found: {s}", .{path});
-            return editor.forgetRecent(index);
+            editor.shared.forgetRecent(index);
+            return null;
         }
-        editor.openFolder(path);
+        return .{ .project = .{ .open = path } };
     }
 
     pub fn handle(self: *Welcome, event: Event, metrics: Metrics, rect: Rect) Handled {
@@ -104,10 +107,10 @@ pub const Welcome = struct {
             .key => |press| {
                 if (press.mods.ctrl or press.mods.alt) return .no;
                 switch (press.key) {
-                    .delete => if (self.list.selected < self.count()) self.editor.forgetRecent(self.list.selected),
+                    .delete => if (self.list.selected < self.count()) self.editor.shared.forgetRecent(self.list.selected),
                     .escape, .f1, .f2, .f3, .f4, .f5, .f6, .f7, .f8, .f9, .f10, .f11, .f12 => return .no,
                     // Plain keys are the welcome screen's; they do not type.
-                    else => if (self.list.key(press, self.count(), rows) == .activate and self.count() > 0) self.openRecent(self.list.selected),
+                    else => if (self.list.key(press, self.count(), rows) == .activate and self.count() > 0) return .{ .request = self.openRecent(self.list.selected) },
                 }
             },
             .mouse_down => |mouse| {
@@ -119,7 +122,8 @@ pub const Welcome = struct {
                 const index = self.list.rowAt(mouse.y, at.list, metrics, self.count()) orelse return .yes;
                 self.list.selected = index;
                 const on_remove = mouse.x >= at.list.x + at.list.w - 3 * metrics.cell;
-                if (on_remove) self.editor.forgetRecent(index) else self.openRecent(index);
+                if (!on_remove) return .{ .request = self.openRecent(index) };
+                self.editor.shared.forgetRecent(index);
             },
             .wheel => |wheel| self.list.scroll(@intFromFloat(-wheel.dy), self.count(), rows),
             else => return .no,

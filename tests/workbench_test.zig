@@ -28,7 +28,7 @@ test "the file tree: folders first, .git hidden, click opens, keys open folders"
     var session: Session = undefined;
     try session.init();
     defer session.deinit();
-    const editor = &session.editor;
+    const editor = session.editor;
 
     try testing.expect(session.shows("Files"));
     try testing.expect(!session.shows(".git"));
@@ -62,7 +62,7 @@ test "new, rename and delete from the tree, through the prompt and a question" {
     var session: Session = undefined;
     try session.init();
     defer session.deinit();
-    const editor = &session.editor;
+    const editor = session.editor;
     _ = session.press("alt+1");
     // A new file goes in the selected folder, or next to the selected file.
     _ = session.press("down");
@@ -93,7 +93,7 @@ test "new, rename and delete from the tree, through the prompt and a question" {
     const request = session.press("delete").?;
     try testing.expectEqual(app.editor.editor.Question.delete, request.ask.question);
     try testing.expectEqualStrings("renamed.txt", request.ask.name);
-    _ = session.workbench.answer(.delete, .yes);
+    _ = session.answer(.delete, .yes);
     try testing.expectEqual(@as(?i96, null), fs.modTime(testing.io, session.path("renamed.txt")));
     for (session.workbench.files.entries.items) |entry| try testing.expect(!std.mem.endsWith(u8, entry.path, "renamed.txt"));
     try testing.expectEqual(@as(?[]const u8, null), editor.lastMessage());
@@ -103,14 +103,14 @@ test "docks: the sidebar while a folder is open, the terminal, and their edges c
     var session: Session = undefined;
     try session.init();
     defer session.deinit();
-    const editor = &session.editor;
 
     try testing.expect(session.shows("Files"));
     _ = session.press("ctrl+shift+w");
     try testing.expect(!session.shows("Files"));
     _ = session.press("alt+1");
-    try testing.expectEqual(app.editor.editor.Area.editor, editor.focus);
-    editor.openFolder(session.folderPath());
+    try testing.expectEqual(app.editor.editor.Area.editor, session.editor.focus);
+    try session.open(session.folderPath());
+    const editor = session.editor;
     editor.open(session.path("a/x.txt"));
     session.draw();
     try testing.expect(session.shows("Files"));
@@ -139,8 +139,8 @@ test "split panes: their own tabs, click to focus, drag the line, close the last
     var session: Session = undefined;
     try session.init();
     defer session.deinit();
-    const editor = &session.editor;
     _ = session.press("ctrl+shift+w");
+    const editor = session.editor;
     editor.open(session.path("b.txt"));
     session.draw();
 
@@ -175,7 +175,7 @@ test "resize: the terminal's top edge and the sidebar's edge, with a resize curs
     var session: Session = undefined;
     try session.init();
     defer session.deinit();
-    const editor = &session.editor;
+    const editor = session.editor;
     editor.open(session.path("b.txt"));
     _ = session.press("alt+t");
     const before = session.workbench.frame();

@@ -94,7 +94,7 @@ test "the window draws colors, the language, brackets; comments and languages by
     var session: Session = undefined;
     try session.init();
     defer session.deinit();
-    const editor = &session.editor;
+    const editor = session.editor;
     try session.write("main.zig", "const x = \"hi\"; // note\nfn f(a: u8) void {}\n");
     editor.open(session.path("main.zig"));
     session.draw();
@@ -140,7 +140,7 @@ test "the window colors SQL inside strings over lines, and code inside Svelte" {
     var session: Session = undefined;
     try session.init();
     defer session.deinit();
-    const editor = &session.editor;
+    const editor = session.editor;
     const colors = session.workbench.theme.syntax;
 
     try session.write("Users.php",

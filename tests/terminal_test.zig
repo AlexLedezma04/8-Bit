@@ -31,7 +31,7 @@ test "Ctrl+` starts a shell in the folder; keys and text go to it" {
     var session: Session = undefined;
     try session.init();
     defer session.deinit();
-    const editor = &session.editor;
+    const editor = session.editor;
     // Made after the file tree was read, so only the shell shows it.
     try session.write("only-here.txt", "");
 
@@ -100,7 +100,7 @@ test "drag selects and Ctrl+Shift+C copies; Ctrl+Shift+V pastes; the wheel scrol
     try testing.expectEqualStrings("8bit-ok", copied.copy);
 
     try testing.expectEqual(Request.paste, session.press("ctrl+shift+v").?);
-    session.workbench.paste(comptime echo("was", "pasted") ++ "\n");
+    session.projects.paste(comptime echo("was", "pasted") ++ "\n");
     try session.waitForTerminal("was-pasted");
 
     run(&session, if (windows) "for /L %i in (1,1,60) do @echo L%i." else "seq -f L%g. 1 60");
@@ -119,7 +119,7 @@ test "a shell that exits says so, Enter closes it, Ctrl+` starts a new one" {
     var session: Session = undefined;
     try session.init();
     defer session.deinit();
-    const editor = &session.editor;
+    const editor = session.editor;
     _ = session.press("ctrl+`");
     run(&session, "exit");
     try session.waitForTerminal("[Process ended. Enter closes it.]");
@@ -249,7 +249,7 @@ test "the terminal button in the status bar and Alt+T show and hide the terminal
     var session: Session = undefined;
     try session.init();
     defer session.deinit();
-    const editor = &session.editor;
+    const editor = session.editor;
     editor.open(session.path("b.txt"));
     session.draw();
     // An icon, not a word; its frame is drawn in the status bar text color.
@@ -285,7 +285,7 @@ test "a repository made or deleted in the terminal shows up once its output rest
     var session: Session = undefined;
     try session.init();
     defer session.deinit();
-    const editor = &session.editor;
+    const editor = session.editor;
 
     _ = session.press("ctrl+`");
     run(&session, "rm -rf .git && touch made.txt && " ++ comptime echo("gone", "now"));
@@ -421,6 +421,6 @@ test "output that was taken no longer counts" {
     _ = session.press("ctrl+`");
     run(&session, if (windows) "for /L %i in (1,1,300) do @echo L%i." else "seq -f L%g. 1 300");
     try session.waitForTerminal("L300.");
-    while (session.mailbox.take()) |posted| _ = session.editor.receive(posted);
+    while (session.projects.receive()) |_| {}
     try testing.expect(session.editor.terminals.current().?.unread.load(.monotonic) < 4096);
 }

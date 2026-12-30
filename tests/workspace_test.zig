@@ -16,11 +16,6 @@ fn withConfig(session: *Session, config: *testing.TmpDir, buffer: []u8) !void {
     session.shared.loader.dir = try std.fmt.bufPrint(buffer, ".zig-cache/tmp/{s}", .{config.sub_path});
 }
 
-fn picked(session: *Session, pick: app.editor.editor.Pick, path: []const u8) void {
-    _ = session.editor.receive(.{ .picked = .{ .pick = pick, .path = testing.allocator.dupe(u8, path) catch unreachable } });
-    session.draw();
-}
-
 test "open a folder or a file; the open folder comes back on the next start, a closed one does not" {
     var session: Session = undefined;
     var config: testing.TmpDir = undefined;
@@ -28,14 +23,14 @@ test "open a folder or a file; the open folder comes back on the next start, a c
     try withConfig(&session, &config, &buffer);
     defer config.cleanup();
     defer session.deinit();
-    const editor = &session.editor;
+    _ = session.press("ctrl+shift+w");
 
     try testing.expectEqual(Request{ .pick = .open_folder }, session.press("ctrl+shift+o").?);
     try testing.expectEqual(Request{ .pick = .open_file }, session.press("ctrl+o").?);
-    picked(&session, .open_folder, session.path("a"));
+    try session.open(session.path("a"));
     try testing.expect(session.shows("x.txt"));
-    picked(&session, .open_file, session.path("b.txt"));
-    try testing.expectEqualStrings("b.txt", editor.name());
+    _ = try session.pick(.open_file, session.path("b.txt"));
+    try testing.expectEqualStrings("b.txt", session.editor.name());
 
     try session.restart();
     try testing.expect(std.mem.endsWith(u8, session.editor.folder.?, "a"));
@@ -52,13 +47,11 @@ test "a cancelled Open Folder leaves the welcome screen without a sidebar" {
     var session: Session = undefined;
     try session.init();
     defer session.deinit();
-    const editor = &session.editor;
-    _ = editor.closeFolder();
-    session.draw();
+    _ = session.press("ctrl+shift+w");
+    const editor = session.editor;
 
     try testing.expectEqual(Request{ .pick = .open_folder }, session.clickText("Open Folder...").?);
-    _ = editor.receive(.cancelled);
-    session.draw();
+    _ = try session.dialog(session.projects.current().id, .cancelled);
     try testing.expectEqual(@as(?[]u8, null), editor.folder);
     try testing.expect(!editor.sidebar.shown);
     try testing.expect(session.workbench.frame().sidebar == null);
@@ -73,10 +66,9 @@ test "welcome: recent folders newest first, click opens, x and Delete remove, ke
     defer config.cleanup();
     defer session.deinit();
 
-    session.editor.openFolder(session.folderPath());
-    session.editor.openFolder(session.path("a"));
-    _ = session.editor.closeFolder();
-    session.draw();
+    try session.open(session.folderPath());
+    try session.open(session.path("a"));
+    for (0..2) |_| _ = session.press("ctrl+shift+w");
     try testing.expect(session.shows("Open Folder..."));
     try testing.expect(session.shows(app.editor.keymap.ctrl_name ++ "+Shift+O"));
     try testing.expect(!session.shows("Files"));
@@ -94,7 +86,7 @@ test "welcome: recent folders newest first, click opens, x and Delete remove, ke
     try testing.expect(session.shows("x.txt"));
     try testing.expect(session.shows("Files"));
 
-    _ = session.editor.closeFolder();
+    _ = session.press("ctrl+shift+w");
     session.draw();
     // The x of the first row, then Delete on the one left.
     _ = session.clickText("\u{D7}");
@@ -113,7 +105,7 @@ test "editor menu: Copy, Cut and Paste; Copy and Cut need a selection; Esc and c
     var session: Session = undefined;
     try session.init();
     defer session.deinit();
-    const editor = &session.editor;
+    const editor = session.editor;
     const theme = &session.workbench.theme;
     editor.open(session.path("b.txt"));
     session.draw();
@@ -145,7 +137,7 @@ test "editor menu: Copy, Cut and Paste; Copy and Cut need a selection; Esc and c
     try testing.expect(!session.shows("bee"));
     _ = session.rightClick(400, 100);
     try testing.expectEqual(Request.paste, session.clickMenu("Paste").?);
-    session.workbench.paste("pasted");
+    session.projects.paste("pasted");
     session.draw();
     try testing.expect(session.shows("pasted"));
 }
@@ -154,7 +146,7 @@ test "file tree menu: new, copy, cut, paste and delete files and folders" {
     var session: Session = undefined;
     try session.init();
     defer session.deinit();
-    const editor = &session.editor;
+    const editor = session.editor;
     const theme = &session.workbench.theme;
 
     // Below the last row nothing is selected: only New and Paste work.
@@ -205,7 +197,7 @@ test "file tree menu: new, copy, cut, paste and delete files and folders" {
     const request = session.clickMenu("Delete").?;
     try testing.expectEqual(app.editor.editor.Question.delete, request.ask.question);
     try testing.expectEqualStrings("n copy.txt", request.ask.name);
-    _ = session.workbench.answer(.delete, .yes);
+    _ = session.answer(.delete, .yes);
     session.draw();
     try testing.expectEqual(@as(?i96, null), fs.modTime(testing.io, session.path("n copy.txt")));
     try testing.expect(!session.shows("n copy.txt"));
@@ -226,9 +218,8 @@ test "status bar: only the git branch and the language" {
     try testing.expect(!session.inStatusBar("LF"));
 
     // Outside a repository there is no branch.
-    session.editor.openFolder(session.path("a"));
     try fs.delete(testing.io, session.path(".git"));
-    session.editor.openFolder(session.path("a"));
+    _ = session.send(.{ .focus = true });
     _ = session.waitForGit();
     try testing.expect(!session.inStatusBar("main"));
     try testing.expect(session.inStatusBar("Zig"));
@@ -241,7 +232,7 @@ test "sidebar: shown while a folder is open, Files and Git tabs, the choice is r
     try withConfig(&session, &config, &buffer);
     defer config.cleanup();
     defer session.deinit();
-    session.editor.openFolder(session.folderPath());
+    try session.open(session.folderPath());
     session.draw();
 
     try testing.expect(session.shows("Files"));
@@ -265,7 +256,7 @@ test "no file open: no untitled tab, hints instead; Ctrl+N and closing the last 
     var session: Session = undefined;
     try session.init();
     defer session.deinit();
-    const editor = &session.editor;
+    const editor = session.editor;
 
     try testing.expect(!session.shows("untitled"));
     try testing.expect(session.shows("New File"));
@@ -292,7 +283,7 @@ test "close folder from the tree menu: asks about unsaved files, then the welcom
     var session: Session = undefined;
     try session.init();
     defer session.deinit();
-    const editor = &session.editor;
+    const editor = session.editor;
     editor.open(session.path("b.txt"));
     session.draw();
     session.typeKeys("x");
@@ -302,14 +293,12 @@ test "close folder from the tree menu: asks about unsaved files, then the welcom
     try testing.expectEqual(app.editor.editor.Question.save, request.ask.question);
     try testing.expectEqualStrings("b.txt", request.ask.name);
     // Cancel keeps everything.
-    try testing.expectEqual(@as(?Request, null), session.workbench.answer(.save, .cancel));
+    try testing.expectEqual(@as(?Request, null), session.answer(.save, .cancel));
     try testing.expect(editor.folder != null);
 
     _ = session.press("ctrl+shift+w");
-    try testing.expectEqual(@as(?Request, null), session.workbench.answer(.save, .no));
-    session.draw();
-    try testing.expectEqual(@as(?[]u8, null), editor.folder);
-    try testing.expect(editor.folder == null and editor.empty());
+    try testing.expectEqual(@as(?Request, null), session.answer(.save, .no));
+    try testing.expect(session.editor.folder == null and session.editor.empty());
     try testing.expect(session.shows("Open Folder..."));
     try testing.expect(!session.shows("b.txt"));
     // Not saved.
@@ -348,7 +337,7 @@ test "preview tabs: an opened file keeps its tab only once saved" {
     var session: Session = undefined;
     try session.init();
     defer session.deinit();
-    const editor = &session.editor;
+    const editor = session.editor;
     const theme = &session.workbench.theme;
     const tabs = &editor.pane.pane().tabs;
     try session.write("c.txt", "see\n");
@@ -383,13 +372,13 @@ test "what went wrong takes the place of the branch until it is old or a save wo
     var session: Session = undefined;
     try session.init();
     defer session.deinit();
-    const editor = &session.editor;
+    const editor = session.editor;
     _ = session.waitForGit();
     try testing.expect(session.inStatusBar("main"));
 
     // b.txt is a file, so nothing can be saved in it. Typing goes on.
     const failed = "Could not save c.txt";
-    picked(&session, .save_file, session.path("b.txt/c.txt"));
+    _ = try session.pick(.save_file, session.path("b.txt/c.txt"));
     session.typeKeys("x");
     _ = session.press("left");
     try testing.expect(session.inStatusBar(failed));
@@ -402,8 +391,8 @@ test "what went wrong takes the place of the branch until it is old or a save wo
     try testing.expect(!session.inStatusBar(failed));
     try testing.expect(session.inStatusBar("main"));
 
-    picked(&session, .save_file, session.path("b.txt/c.txt"));
+    _ = try session.pick(.save_file, session.path("b.txt/c.txt"));
     try testing.expect(session.inStatusBar(failed));
-    picked(&session, .save_file, session.path("c.txt"));
+    _ = try session.pick(.save_file, session.path("c.txt"));
     try testing.expect(!session.inStatusBar(failed));
 }
