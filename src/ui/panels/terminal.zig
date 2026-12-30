@@ -112,7 +112,7 @@ pub const TerminalPanel = struct {
                     .char('v') => return .{ .request = .paste },
                     else => {},
                 };
-                if (keymap.lookup(self.editor.bindings, press.key, mods)) |command| switch (command) {
+                if (keymap.lookup(self.editor.shared.bindings, press.key, mods)) |command| switch (command) {
                     .next_tab, .prev_tab => {
                         self.editor.terminals.cycle(if (command == .next_tab) 1 else -1);
                         return .yes;

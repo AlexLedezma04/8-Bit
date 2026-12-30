@@ -98,7 +98,7 @@ test "no repository, and git that is not installed: no Git tab" {
     try testing.expectEqualStrings("", editor.status().branch);
 
     editor.openFolder(session.folderPath());
-    editor.settings.git = "no-such-git-8bit";
+    editor.shared.settings.git = "no-such-git-8bit";
     _ = session.send(.{ .focus = true });
     _ = session.waitForGit();
     try expectMessage(&session, "git is not installed: git features are off");
@@ -123,12 +123,12 @@ test "gutter markers follow the text after a short delay, F7 jumps between chang
     try testing.expectEqual(@as(usize, 0), markerCount(&session));
 
     // A changed line: nothing until the text has rested.
-    editor.now_ms = 1000;
+    editor.shared.now_ms = 1000;
     _ = session.press("end");
     session.typeKeys("!");
     try testing.expect(!editor.tick());
     try testing.expectEqual(@as(?u64, app.editor.tracking.delay_ms), editor.timeLeft());
-    editor.now_ms += app.editor.tracking.delay_ms;
+    editor.shared.now_ms += app.editor.tracking.delay_ms;
     try testing.expect(editor.tick());
     try testing.expectEqual(@as(usize, 1), markerCount(&session));
 
@@ -143,9 +143,9 @@ test "gutter markers follow the text after a short delay, F7 jumps between chang
     _ = session.press("delete");
     // The main loop ticks after every event; the delay starts again with each change.
     _ = editor.tick();
-    editor.now_ms += app.editor.tracking.delay_ms - 1;
+    editor.shared.now_ms += app.editor.tracking.delay_ms - 1;
     try testing.expect(!editor.tick());
-    editor.now_ms += 1;
+    editor.shared.now_ms += 1;
     try testing.expect(editor.tick());
     try testing.expectEqual(@as(usize, 3), markerCount(&session));
 
@@ -572,7 +572,7 @@ test "a repository made or deleted outside while the folder is open" {
     editor.open(session.path("b.txt"));
     session.typeKeys("x");
     _ = session.waitForGit();
-    editor.now_ms += 1000;
+    editor.shared.now_ms += 1000;
     _ = session.waitForGit();
     try testing.expect(editor.file().tracking.markers.items.len > 0);
     try testing.expect(session.inStatusBar("main"));
@@ -632,7 +632,7 @@ fn indexOf(session: *const Session, text: []const u8) usize {
 /// Makes the markers again, as the main loop does once the text rests.
 fn settle(session: *Session) void {
     _ = session.editor.tick();
-    session.editor.now_ms += app.editor.tracking.delay_ms;
+    session.shared.now_ms += app.editor.tracking.delay_ms;
     _ = session.editor.tick();
     session.draw();
 }

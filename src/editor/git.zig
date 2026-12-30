@@ -282,7 +282,7 @@ pub const Git = struct {
         job.* = .{ .allocator = self.allocator, .io = self.io, .mailbox = mailbox, .arena = .init(self.allocator), .task = task, .program = undefined, .cwd = undefined, .args = undefined };
         errdefer job.arena.deinit();
         const arena = job.arena.allocator();
-        job.program = try arena.dupe(u8, self.editor().settings.git);
+        job.program = try arena.dupe(u8, self.editor().shared.settings.git);
         job.cwd = try arena.dupe(u8, cwd);
         const copies = try arena.alloc([]const u8, args.len);
         for (copies, args) |*copy, arg| copy.* = try arena.dupe(u8, arg);
@@ -315,7 +315,7 @@ pub const Git = struct {
 
     /// The repository around `folder`, honoring `GIT_CEILING_DIRECTORIES`.
     fn findRoot(self: *Git, folder: []const u8) ?[]u8 {
-        const env = self.editor().environ;
+        const env = self.editor().shared.environ;
         const ceilings = if (env) |map| map.get("GIT_CEILING_DIRECTORIES") orelse "" else "";
         return repo.findRoot(self.allocator, self.io, folder, ceilings) catch null;
     }

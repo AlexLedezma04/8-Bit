@@ -292,7 +292,7 @@ test "a repository made or deleted in the terminal shows up once its output rest
     try session.waitForTerminal("gone-now");
     // Not yet: the output must rest first.
     try testing.expect(editor.git.ready());
-    editor.now_ms += 1000;
+    editor.shared.now_ms += 1000;
     _ = session.waitForGit();
     try testing.expect(!editor.git.ready());
     try testing.expect(session.last("Git") == null);
@@ -300,7 +300,7 @@ test "a repository made or deleted in the terminal shows up once its output rest
 
     run(&session, "git init -q -b main && " ++ comptime echo("back", "again"));
     try session.waitForTerminal("back-again");
-    editor.now_ms += 1000;
+    editor.shared.now_ms += 1000;
     _ = session.waitForGit();
     try testing.expect(editor.git.ready());
     try testing.expect(session.last("Git") != null);

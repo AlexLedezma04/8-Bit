@@ -78,7 +78,7 @@ pub const Welcome = struct {
 
     /// Recent folders show only on the welcome screen.
     fn count(self: *const Welcome) usize {
-        return if (self.editor.folder == null) self.editor.recent.items.len else 0;
+        return if (self.editor.folder == null) self.editor.shared.recent.items.len else 0;
     }
 
     fn parts(self: *const Welcome, rect: Rect, metrics: Metrics) Parts {
@@ -88,7 +88,7 @@ pub const Welcome = struct {
     /// A folder that is gone is removed from the list instead.
     fn openRecent(self: *Welcome, index: usize) void {
         const editor = self.editor;
-        const path = editor.recent.items[index];
+        const path = editor.shared.recent.items[index];
         if (!fs.isDir(editor.io, path)) {
             editor.notify("Folder not found: {s}", .{path});
             return editor.forgetRecent(index);
@@ -132,7 +132,7 @@ pub const Welcome = struct {
         theme: *const Theme,
 
         pub fn row(self: Rows, index: usize) list_zig.Row {
-            const path = self.editor.recent.items[index];
+            const path = self.editor.shared.recent.items[index];
             return .{
                 .text = std.fs.path.basename(path),
                 .detail = std.fs.path.dirname(path) orelse "",

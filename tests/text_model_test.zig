@@ -7,7 +7,9 @@ const testing = std.testing;
 const expectText = app.core.buffer.expectText;
 
 test "type, move, select, delete, undo and redo a file" {
-    var ed = try app.editor.editor.Editor.init(testing.allocator, testing.io);
+    var shared: app.editor.shared.Shared = .init(testing.allocator, testing.io);
+    defer shared.deinit();
+    var ed = try app.editor.editor.Editor.init(&shared);
     defer ed.deinit();
     const doc = ed.doc();
 

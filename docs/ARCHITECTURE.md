@@ -10,7 +10,7 @@ src/
   git/            VCS integration via the git CLI
   terminal/       VT parser + screen grid; pty comes from platform/
   editor/         app state: files, panes and tabs, commands, keymap, view,
-                  decoration, config
+                  decoration, config, what is shared by every editor
   ui/
     canvas.zig    what the UI draws on; the renderer implements it
     panel.zig     the interface every panel follows
@@ -289,14 +289,17 @@ third_party/      vendored C dependencies (SDL3, stb_truetype)
   must set every field. Feature modules get parsed values, never files.
 - A type with `fromZon` is written as that function's argument, so a theme
   color is a hex number.
-- **Settings.** `Editor.reloadConfig` loads `settings.zon` and `keymap.zon`
-  into one arena and applies them. It runs at start and whenever a file in
+- **Shared.** `editor/shared.zig` has what is not about one folder: the
+  settings, key bindings, grammars, zoom, recent folders, the clock and the
+  environment. An editor points to it and keeps no copy.
+- **Settings.** `Shared.reload` loads `settings.zon`, `keymap.zon` and the
+  grammars into one arena; `Editor.applyConfig` applies them to open files. It runs at start and whenever a file in
   the config folder is saved. `open_settings` opens the user's file, made
   from the built-in one the first time.
 - **Themes.** `ui/theme.zig` `load` fills the chosen theme over the built-in
   dark theme. `next_theme` cycles built-in and user themes and writes the
   name into `settings.zon` with `setField`, which keeps the rest of the file.
-  The UI loads the theme again when `Editor.config_version` changes.
+  The UI loads the theme again when `Shared.version` changes.
 - **Keys.** `keymap.zon` is a list of `.{ .key = "ctrl+shift+k", .command = "..." }`.
   `keymap.withUser` puts these before the defaults, so they win.
 

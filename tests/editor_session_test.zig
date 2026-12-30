@@ -5,6 +5,7 @@ const app = @import("8-bit");
 
 const testing = std.testing;
 const Editor = app.editor.editor.Editor;
+const Shared = app.editor.shared.Shared;
 const Request = app.editor.editor.Request;
 const run = app.editor.commands.run;
 const keymap = app.editor.keymap;
@@ -14,15 +15,19 @@ const expectText = app.core.buffer.expectText;
 /// A temporary folder with an editor, and helpers that play the part of main.
 const Session = struct {
     tmp: testing.TmpDir,
+    shared: Shared,
     editor: Editor,
     path_buffer: [160]u8 = undefined,
 
-    fn init() !Session {
-        return .{ .tmp = testing.tmpDir(.{}), .editor = try .init(testing.allocator, testing.io) };
+    /// In place, because the editor points into it.
+    fn init(self: *Session) !void {
+        self.* = .{ .tmp = testing.tmpDir(.{}), .shared = .init(testing.allocator, testing.io), .editor = undefined };
+        self.editor = try .init(&self.shared);
     }
 
     fn deinit(self: *Session) void {
         self.editor.deinit();
+        self.shared.deinit();
         self.tmp.cleanup();
     }
 
@@ -60,7 +65,8 @@ fn expectAsk(question: app.editor.editor.Question, name: []const u8, request: ?R
 }
 
 test "open a file, edit it with keys, save it, and the bytes on disk are right" {
-    var session = try Session.init();
+    var session: Session = undefined;
+    try session.init();
     defer session.deinit();
     const editor = &session.editor;
     // CRLF line endings and no final newline: both must survive.
@@ -86,7 +92,8 @@ test "open a file, edit it with keys, save it, and the bytes on disk are right" 
 }
 
 test "the unsaved flag follows undo and redo around the saved state" {
-    var session = try Session.init();
+    var session: Session = undefined;
+    try session.init();
     defer session.deinit();
     const editor = &session.editor;
     try session.write("a.txt", "one");
@@ -105,7 +112,8 @@ test "the unsaved flag follows undo and redo around the saved state" {
 }
 
 test "quit with unsaved changes asks, and each answer does its job" {
-    var session = try Session.init();
+    var session: Session = undefined;
+    try session.init();
     defer session.deinit();
     const editor = &session.editor;
     try session.write("a.txt", "one");
@@ -128,7 +136,8 @@ test "quit with unsaved changes asks, and each answer does its job" {
 }
 
 test "a new document is saved through the save dialog, also on the way out" {
-    var session = try Session.init();
+    var session: Session = undefined;
+    try session.init();
     defer session.deinit();
     const editor = &session.editor;
     editor.typeText("hello");
@@ -143,7 +152,8 @@ test "a new document is saved through the save dialog, also on the way out" {
 }
 
 test "cancelling the save dialog cancels the quit" {
-    var session = try Session.init();
+    var session: Session = undefined;
+    try session.init();
     defer session.deinit();
     const editor = &session.editor;
     editor.typeText("hello");
@@ -158,7 +168,8 @@ test "cancelling the save dialog cancels the quit" {
 }
 
 test "many files: open in tabs, switch to an open one, close with a question" {
-    var session = try Session.init();
+    var session: Session = undefined;
+    try session.init();
     defer session.deinit();
     const editor = &session.editor;
     try session.write("a.txt", "aaa");
@@ -192,7 +203,8 @@ test "many files: open in tabs, switch to an open one, close with a question" {
 }
 
 test "a file changed on disk reloads quietly, or asks when it has unsaved changes" {
-    var session = try Session.init();
+    var session: Session = undefined;
+    try session.init();
     defer session.deinit();
     const editor = &session.editor;
     try session.write("a.txt", "one\ntwo\n");
@@ -223,7 +235,8 @@ test "a file changed on disk reloads quietly, or asks when it has unsaved change
 }
 
 test "a file that does not exist opens empty and is created by save" {
-    var session = try Session.init();
+    var session: Session = undefined;
+    try session.init();
     defer session.deinit();
     const editor = &session.editor;
     editor.open(session.path("fresh.txt"));
@@ -234,7 +247,8 @@ test "a file that does not exist opens empty and is created by save" {
 }
 
 test "errors are reported with notify" {
-    var session = try Session.init();
+    var session: Session = undefined;
+    try session.init();
     defer session.deinit();
     const editor = &session.editor;
     // A folder cannot be opened as a file.
@@ -254,7 +268,8 @@ test "errors are reported with notify" {
 }
 
 test "copy, cut and paste go through clipboard requests" {
-    var session = try Session.init();
+    var session: Session = undefined;
+    try session.init();
     defer session.deinit();
     const editor = &session.editor;
     try session.write("a.txt", "one\r\ntwo\r\n");
@@ -279,7 +294,8 @@ test "copy, cut and paste go through clipboard requests" {
 }
 
 test "a big file: only the lines on screen are touched when moving around" {
-    var session = try Session.init();
+    var session: Session = undefined;
+    try session.init();
     defer session.deinit();
     const editor = &session.editor;
     const line_count = 200_000;

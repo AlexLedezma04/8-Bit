@@ -43,7 +43,7 @@ const wheel_rows = 3;
 pub const Workbench = struct {
     editor: *Editor,
     theme: theme_zig.Theme = undefined,
-    /// The `config_version` of the editor that `theme` was loaded for.
+    /// The `Shared.version` that `theme` was loaded for.
     theme_version: ?u32 = null,
     prompt: Prompt,
     menu: Menu = .{},
@@ -91,7 +91,7 @@ pub const Workbench = struct {
     }
 
     fn metrics(self: *const Workbench) Metrics {
-        return .init(self.editor.zoom);
+        return .init(self.editor.shared.zoom);
     }
 
     pub fn frame(self: *const Workbench) Frame {
@@ -151,10 +151,10 @@ pub const Workbench = struct {
     }
 
     fn look(self: *Workbench) Look {
-        if (self.theme_version != self.editor.config_version) {
+        if (self.theme_version != self.editor.shared.version) {
             const editor = self.editor;
-            self.theme = theme_zig.load(editor.loader, editor.config_arena.allocator(), editor.settings.theme, editor);
-            self.theme_version = editor.config_version;
+            self.theme = theme_zig.load(editor.shared.loader, editor.shared.arena.allocator(), editor.shared.settings.theme, editor);
+            self.theme_version = editor.shared.version;
         }
         return .{ .theme = &self.theme, .metrics = self.metrics(), .mouse = self.mouse };
     }
@@ -281,7 +281,7 @@ pub const Workbench = struct {
 
     fn onKey(self: *Workbench, press: event.KeyPress) Handled {
         const editor = self.editor;
-        const command = keymap.lookup(editor.bindings, press.key, press.mods);
+        const command = keymap.lookup(editor.shared.bindings, press.key, press.mods);
         if (self.prompt.kind) |kind| {
             if (command) |found| if (kind.finds()) {
                 if (worksInFind(found)) {
@@ -293,7 +293,7 @@ pub const Workbench = struct {
                 .enter, .escape, .up, .down => true,
                 else => false,
             };
-            switch (self.prompt.key(press, editor.bindings)) {
+            switch (self.prompt.key(press, editor.shared.bindings)) {
                 .editing => self.promptChanged(),
                 .cancel => self.endFind(),
                 .submit => |text| return self.submitted(kind, text, press.mods.shift),
@@ -338,7 +338,7 @@ pub const Workbench = struct {
             .language => .{ "Language:", "" },
             .new_file, .new_folder, .rename, .branch => unreachable,
         };
-        const choices = if (kind == .language) editor.language_names else &.{};
+        const choices = if (kind == .language) editor.shared.language_names else &.{};
         self.prompt.open(if (self.replacing) .find else kind, label, initial, choices) catch {};
     }
 

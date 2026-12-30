@@ -134,7 +134,7 @@ pub const EditorView = struct {
     }
 
     fn layoutOf(self: *const EditorView, item: layout.Placed, metrics: Metrics) PaneLayout {
-        return .init(item, metrics, self.editor.settings.line_numbers);
+        return .init(item, metrics, self.editor.shared.settings.line_numbers);
     }
 
     /// Centers the line under the mouse.

@@ -9,12 +9,14 @@ const fs = @import("platform/fs.zig");
 const png = @import("platform/png.zig");
 const editor_zig = @import("editor/editor.zig");
 const Editor = editor_zig.Editor;
+const Shared = @import("editor/shared.zig").Shared;
 const Request = editor_zig.Request;
 const Workbench = @import("ui/workbench.zig").Workbench;
 
 const App = struct {
     window: Window,
     renderer: Renderer,
+    shared: Shared,
     editor: Editor,
     workbench: Workbench,
     mailbox: editor_zig.Mailbox,
@@ -28,7 +30,7 @@ const App = struct {
             .bottom => .resize_y,
         } else null);
         const size = self.renderer.outputSize();
-        self.renderer.setZoom(self.editor.zoom);
+        self.renderer.setZoom(self.shared.zoom);
         self.workbench.width = size.w;
         self.workbench.height = size.h;
         self.workbench.density = self.window.pixelDensity();
@@ -73,7 +75,7 @@ const App = struct {
             .ask => |question| blk: {
                 const answer = dialog.ask(&self.window, question.question, question.name);
                 // The question can have been open for long.
-                self.editor.now_ms = input.now();
+                self.shared.now_ms = input.now();
                 if (answer == null) self.editor.notify("Could not show a message box", .{});
                 break :blk self.workbench.answer(question.question, answer orelse .cancel);
             },
@@ -101,23 +103,26 @@ pub fn main(init: std.process.Init) !void {
     var app: App = .{
         .window = window,
         .renderer = renderer,
-        .editor = try .init(init.gpa, init.io),
+        .shared = .init(init.gpa, init.io),
+        .editor = undefined,
         .workbench = undefined,
         .mailbox = .{ .allocator = init.gpa, .io = init.io, .wake = input.wake },
     };
     defer app.mailbox.deinit();
+    defer app.shared.deinit();
+    app.editor = try .init(&app.shared);
     defer app.editor.deinit();
     app.workbench.init(&app.editor);
     defer app.workbench.deinit();
     dialog.init(&app.mailbox);
     app.editor.mailbox = &app.mailbox;
-    app.editor.environ = init.environ_map;
+    app.shared.environ = init.environ_map;
 
     // A high-DPI screen starts at a matching zoom.
-    app.editor.screen_zoom = @intFromFloat(std.math.clamp(@round(app.window.displayScale()), Editor.min_zoom, Editor.max_zoom));
+    app.shared.screen_zoom = @intFromFloat(std.math.clamp(@round(app.window.displayScale()), Shared.min_zoom, Shared.max_zoom));
     const config_dir = fs.configDir(init.gpa, init.environ_map);
     defer if (config_dir) |dir| init.gpa.free(dir);
-    app.editor.loader.dir = config_dir;
+    app.shared.loader.dir = config_dir;
     app.editor.reloadConfig();
     app.editor.restore(args.len <= 1);
     if (args.len > 1) {
@@ -129,12 +134,12 @@ pub fn main(init: std.process.Init) !void {
     // nothing; a pending git diff or a check of the disk only sets a timeout.
     var dirty = true;
     while (!app.quit) {
-        app.editor.now_ms = input.now();
+        app.shared.now_ms = input.now();
         if (app.editor.tick()) dirty = true;
         if (dirty) app.draw();
 
         var next = input.wait(app.editor.timeLeft());
-        app.editor.now_ms = input.now();
+        app.shared.now_ms = input.now();
         dirty = false;
         while (next) |ev| : (next = input.poll()) {
             if (app.handle(ev)) dirty = true;

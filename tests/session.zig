@@ -6,6 +6,7 @@ const app = @import("8-bit");
 
 const testing = std.testing;
 const Editor = app.editor.editor.Editor;
+const Shared = app.editor.shared.Shared;
 const Request = app.editor.editor.Request;
 const Mailbox = app.editor.editor.Mailbox;
 const Workbench = app.ui.workbench.Workbench;
@@ -19,6 +20,7 @@ pub const shell = if (@import("builtin").os.tag == .windows) "cmd.exe" else "/bi
 pub const Session = struct {
     tmp: testing.TmpDir,
     env: std.process.Environ.Map,
+    shared: Shared,
     editor: Editor,
     mailbox: Mailbox,
     workbench: Workbench,
@@ -32,11 +34,13 @@ pub const Session = struct {
         self.* = .{
             .tmp = testing.tmpDir(.{}),
             .env = try testing.environ.createMap(testing.allocator),
-            .editor = try .init(testing.allocator, testing.io),
+            .shared = .init(testing.allocator, testing.io),
+            .editor = undefined,
             .mailbox = .{ .allocator = testing.allocator, .io = testing.io, .wake = noWake },
             .workbench = undefined,
             .recorder = .{ .allocator = testing.allocator },
         };
+        self.editor = try .init(&self.shared);
         // The folder is inside this project's repository; git must not see it.
         const tmp_root = try std.Io.Dir.cwd().realPathFileAlloc(testing.io, ".zig-cache/tmp", testing.allocator);
         defer testing.allocator.free(tmp_root);
@@ -60,19 +64,21 @@ pub const Session = struct {
 
     fn start(self: *Session) void {
         self.editor.mailbox = &self.mailbox;
-        self.editor.environ = &self.env;
-        self.editor.settings.shell = shell;
+        self.shared.environ = &self.env;
+        self.shared.settings.shell = shell;
         self.workbench.init(&self.editor);
     }
 
     /// Quits and starts again, as `main.zig` does without arguments: what
     /// the config folder remembers comes back.
     pub fn restart(self: *Session) !void {
-        const dir = self.editor.loader.dir;
+        const dir = self.shared.loader.dir;
         self.workbench.deinit();
         self.editor.deinit();
-        self.editor = try .init(testing.allocator, testing.io);
-        self.editor.loader.dir = dir;
+        self.shared.deinit();
+        self.shared = .init(testing.allocator, testing.io);
+        self.editor = try .init(&self.shared);
+        self.shared.loader.dir = dir;
         self.editor.reloadConfig();
         self.editor.restore(true);
         self.start();
@@ -121,6 +127,7 @@ pub const Session = struct {
         self.recorder.deinit();
         self.workbench.deinit();
         self.editor.deinit();
+        self.shared.deinit();
         self.mailbox.deinit();
         self.env.deinit();
         self.tmp.cleanup();

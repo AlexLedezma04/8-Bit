@@ -13,7 +13,7 @@ const Area = app.editor.editor.Area;
 fn withConfig(session: *Session, config: *testing.TmpDir, buffer: []u8) !void {
     try session.init();
     config.* = testing.tmpDir(.{});
-    session.editor.loader.dir = try std.fmt.bufPrint(buffer, ".zig-cache/tmp/{s}", .{config.sub_path});
+    session.shared.loader.dir = try std.fmt.bufPrint(buffer, ".zig-cache/tmp/{s}", .{config.sub_path});
 }
 
 fn picked(session: *Session, pick: app.editor.editor.Pick, path: []const u8) void {
@@ -98,14 +98,14 @@ test "welcome: recent folders newest first, click opens, x and Delete remove, ke
     session.draw();
     // The x of the first row, then Delete on the one left.
     _ = session.clickText("\u{D7}");
-    try testing.expectEqual(@as(usize, 1), session.editor.recent.items.len);
+    try testing.expectEqual(@as(usize, 1), session.shared.recent.items.len);
     try testing.expect(session.last("a") == null);
     try session.restart();
-    try testing.expectEqual(@as(usize, 1), session.editor.recent.items.len);
+    try testing.expectEqual(@as(usize, 1), session.shared.recent.items.len);
     _ = session.press("delete");
     try testing.expect(!session.shows("Recent folders"));
     try session.restart();
-    try testing.expectEqual(@as(usize, 0), session.editor.recent.items.len);
+    try testing.expectEqual(@as(usize, 0), session.shared.recent.items.len);
     try testing.expect(!session.shows("Recent folders"));
 }
 
@@ -396,7 +396,7 @@ test "what went wrong takes the place of the branch until it is old or a save wo
     try testing.expect(!session.inStatusBar("main"));
     try testing.expectEqual(session.workbench.theme.status_bar_error, session.recorder.find(failed).?.color);
 
-    editor.now_ms += editor.timeLeft().?;
+    editor.shared.now_ms += editor.timeLeft().?;
     try testing.expect(editor.tick());
     session.draw();
     try testing.expect(!session.inStatusBar(failed));
