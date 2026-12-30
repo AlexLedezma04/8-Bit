@@ -717,6 +717,7 @@ pub const Editor = struct {
             .reload => |target| {
                 if (choice == .yes) {
                     target.reload(self.io) catch |err| self.notify("Could not reload {s}: {t}", .{ target.name(), err });
+                    self.afterEdit();
                 } else {
                     target.disk_time = fs.modTime(self.io, target.path.?);
                 }
@@ -779,9 +780,11 @@ pub const Editor = struct {
     }
 
     /// Reloads files that changed on disk. A file with unsaved changes is
-    /// shown and the user is asked first.
+    /// shown and the user is asked first. When nothing changed, the view
+    /// stays where it was scrolled.
     pub fn checkDisk(self: *Editor) ?Request {
-        defer self.afterEdit();
+        var reloaded = false;
+        defer if (reloaded) self.afterEdit();
         for (self.files.items) |item| {
             if (!item.changedOnDisk(self.io)) continue;
             if (item.isModified()) {
@@ -790,6 +793,7 @@ pub const Editor = struct {
                 return .{ .ask = .{ .question = .reload, .name = item.name() } };
             }
             item.reload(self.io) catch |err| self.notify("Could not reload {s}: {t}", .{ item.name(), err });
+            reloaded = true;
         }
         return null;
     }

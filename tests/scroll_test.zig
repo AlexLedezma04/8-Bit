@@ -124,3 +124,20 @@ test "horizontal scrollbar: shown for a long line, drag and Shift+wheel scroll, 
     _ = session.press("alt+z");
     try testing.expect(bottomThumb(&session, area) == null);
 }
+
+test "the view stays where it was scrolled when the window gets focus; a reload shows the cursor" {
+    var session: Session = undefined;
+    try session.init();
+    defer session.deinit();
+    try openBig(&session, 500);
+    const editor = &session.editor;
+    wheel(&session, 500, 300, -20);
+    try testing.expectEqual(@as(usize, 60), editor.view().top.line);
+    _ = session.send(.{ .focus = false });
+    try testing.expectEqual(@as(?app.editor.editor.Request, null), session.send(.{ .focus = true }));
+    try testing.expectEqual(@as(usize, 60), editor.view().top.line);
+
+    editor.file().disk_time = 1;
+    _ = session.send(.{ .focus = true });
+    try testing.expectEqual(@as(usize, 0), editor.view().top.line);
+}
