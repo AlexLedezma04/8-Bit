@@ -60,11 +60,16 @@ pub fn poll() ?Event {
     return null;
 }
 
-/// Makes `wait` return a `wake` event. Safe to call from any thread.
+/// A `wake` event is waiting to be read.
+var waking: std.atomic.Value(bool) = .init(false);
+
+/// Makes `wait` return a `wake` event: one, however often this is called
+/// before it is read. Safe to call from any thread.
 pub fn wake() void {
+    if (waking.swap(true, .acq_rel)) return;
     var ev = std.mem.zeroes(c.SDL_Event);
     ev.type = c.SDL_EVENT_USER;
-    _ = c.SDL_PushEvent(&ev);
+    if (!c.SDL_PushEvent(&ev)) waking.store(false, .release);
 }
 
 /// Milliseconds since the program started.
@@ -112,7 +117,10 @@ fn translate(ev: c.SDL_Event) ?Event {
             .mods = modsOf(c.SDL_GetModState()),
         } },
         c.SDL_EVENT_DROP_FILE => .{ .drop_file = std.mem.span(ev.drop.data) },
-        c.SDL_EVENT_USER => .wake,
+        c.SDL_EVENT_USER => {
+            waking.store(false, .release);
+            return .wake;
+        },
         else => null,
     };
 }

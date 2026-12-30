@@ -23,6 +23,12 @@ pub const Terminal = struct {
     session: Session,
     name_buffer: [24]u8 = undefined,
     name_len: usize = 0,
+    /// Bytes posted that the main thread did not take yet.
+    unread: std.atomic.Value(usize) = .init(0),
+
+    /// With more unread, the reader slows down, and so does the program. It
+    /// never stops: the main thread may wait for the program to read a paste.
+    pub const max_unread = 256 << 10;
 
     pub fn name(self: *const Terminal) []const u8 {
         return self.name_buffer[0..self.name_len];
@@ -32,7 +38,13 @@ pub const Terminal = struct {
     fn onOutput(context: *anyopaque, bytes: ?[]const u8) void {
         const self: *Terminal = @ptrCast(@alignCast(context));
         const copy = if (bytes) |some| self.allocator.dupe(u8, some) catch return else null;
-        self.mailbox.post(.{ .terminal = .{ .id = self.id, .bytes = copy } }) catch if (copy) |some| self.allocator.free(some);
+        const len = if (copy) |some| some.len else 0;
+        const unread = self.unread.fetchAdd(len, .monotonic);
+        self.mailbox.post(.{ .terminal = .{ .id = self.id, .bytes = copy } }) catch {
+            _ = self.unread.fetchSub(len, .monotonic);
+            if (copy) |some| self.allocator.free(some);
+        };
+        if (unread > max_unread) self.mailbox.io.sleep(.fromMilliseconds(5), .awake) catch {};
     }
 
     fn destroy(self: *Terminal) void {
@@ -108,7 +120,10 @@ pub const Terminals = struct {
         defer if (output.bytes) |bytes| self.allocator.free(bytes);
         for (self.list.items) |item| {
             if (item.id != output.id) continue;
-            if (output.bytes) |bytes| item.session.output(bytes) else item.session.end();
+            if (output.bytes) |bytes| {
+                _ = item.unread.fetchSub(bytes.len, .monotonic);
+                item.session.output(bytes);
+            } else item.session.end();
             return;
         }
     }

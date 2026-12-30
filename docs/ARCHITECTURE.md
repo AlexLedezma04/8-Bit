@@ -271,6 +271,8 @@ third_party/      vendored C dependencies (SDL3, stb_truetype)
   so its tests use a fake one.
 - `editor/terminals.zig` owns the terminals. The pty thread posts output
   through the mailbox with the terminal's id; output of a closed one is dropped.
+  The main loop takes output for 10 ms at most before it draws and reads keys
+  again, and a program with too much of it waiting is slowed down.
   A new terminal is named with the smallest number no open one has; the +
   after the terminal tabs opens one.
 - `ui/panels/terminal.zig` draws each run of one color with `drawText`. The

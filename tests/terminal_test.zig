@@ -391,3 +391,36 @@ test "wide characters take two cells and copy without the gap; combining marks t
     session.drag(row.x + 10 * 8 + 1, row.y + 8, row.x + 6, row.y + 8);
     try testing.expectEqualStrings("W日本e|end", session.press("ctrl+shift+c").?.copy);
 }
+
+test "a program that never stops printing is slowed down, and its terminal still closes" {
+    if (windows) return error.SkipZigTest;
+    var session: Session = undefined;
+    try session.init();
+    defer session.deinit();
+    _ = session.press("ctrl+`");
+    run(&session, "yes");
+    // Nothing takes the output, as when the window is busy.
+    const shown = session.editor.terminals.current().?;
+    const max = app.editor.terminals.Terminal.max_unread;
+    const clock: std.Io.Clock = .awake;
+    const deadline = clock.now(testing.io).addDuration(.fromMilliseconds(10_000));
+    while (shown.unread.load(.monotonic) <= max) {
+        if (clock.now(testing.io).nanoseconds > deadline.nanoseconds) return error.Timeout;
+        std.Thread.yield() catch {};
+    }
+    try testing.io.sleep(.fromMilliseconds(100), .awake);
+    try testing.expect(shown.unread.load(.monotonic) < max + (2 << 20));
+    session.editor.closeTerminal(0);
+    try testing.expectEqual(@as(usize, 0), session.editor.terminals.list.items.len);
+}
+
+test "output that was taken no longer counts" {
+    var session: Session = undefined;
+    try session.init();
+    defer session.deinit();
+    _ = session.press("ctrl+`");
+    run(&session, if (windows) "for /L %i in (1,1,300) do @echo L%i." else "seq -f L%g. 1 300");
+    try session.waitForTerminal("L300.");
+    while (session.mailbox.take()) |posted| _ = session.editor.receive(posted);
+    try testing.expect(session.editor.terminals.current().?.unread.load(.monotonic) < 4096);
+}

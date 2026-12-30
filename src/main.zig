@@ -22,6 +22,8 @@ const App = struct {
     mailbox: editor_zig.Mailbox,
     quit: bool = false,
 
+    const receive_ms = 10;
+
     fn draw(self: *App) void {
         var title: [128]u8 = undefined;
         self.window.setTitle(self.editor.title(&title));
@@ -38,12 +40,26 @@ const App = struct {
         self.renderer.present();
     }
 
+    /// Takes what background threads posted, for a moment at most: a
+    /// terminal that never stops must not keep the window from drawing and
+    /// reading keys. True when something was taken.
+    fn receive(self: *App) bool {
+        const end = input.now() + receive_ms;
+        var taken = false;
+        while (self.mailbox.take()) |posted| {
+            self.fulfil(self.editor.receive(posted));
+            taken = true;
+            if (input.now() < end) continue;
+            input.wake();
+            break;
+        }
+        return taken;
+    }
+
     /// Returns false when the event cannot have changed what is on screen.
     fn handle(self: *App, ev: @import("platform/event.zig").Event) bool {
-        if (ev == .wake) {
-            while (self.mailbox.take()) |posted| self.fulfil(self.editor.receive(posted));
-            return true;
-        }
+        // `receive` comes after the events.
+        if (ev == .wake) return false;
         const handled = self.workbench.handle(ev);
         self.fulfil(handled.request);
         return handled.used;
@@ -145,5 +161,6 @@ pub fn main(init: std.process.Init) !void {
             if (app.handle(ev)) dirty = true;
             if (app.quit) break;
         }
+        if (app.receive()) dirty = true;
     }
 }
