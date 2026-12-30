@@ -405,6 +405,38 @@ test "the mouse selects again once the program gives it back or is gone" {
     _ = session.click(screen.x + 8, screen.y + 8);
 }
 
+test "a program copies text to the clipboard, also from a project that is not shown" {
+    if (windows) return error.SkipZigTest;
+    var session: Session = undefined;
+    try session.init();
+    defer session.deinit();
+    const copied = struct {
+        /// The next request that the output of a terminal makes.
+        fn next(target: *Session) ![]const u8 {
+            const clock: std.Io.Clock = .awake;
+            const deadline = clock.now(testing.io).addDuration(.fromMilliseconds(10_000));
+            while (clock.now(testing.io).nanoseconds < deadline.nanoseconds) {
+                const handled = target.projects.receive() orelse {
+                    std.Thread.yield() catch {};
+                    continue;
+                };
+                if (handled.request) |request| return request.copy;
+            }
+            return error.Timeout;
+        }
+    }.next;
+    _ = session.press("ctrl+`");
+    run(&session, "printf '\\033]52;c;aMOxIQ==\\007'");
+    try testing.expectEqualStrings("h\u{F1}!", try copied(&session));
+
+    run(&session, "sleep 0.3; printf '\\033]52;c;b25l\\007'");
+    try session.open(session.path("a"));
+    const shown = session.editor;
+    try testing.expectEqualStrings("one", try copied(&session));
+    session.draw();
+    try testing.expectEqual(shown, session.editor);
+}
+
 test "the terminal button in the status bar and Alt+T show and hide the terminal" {
     var session: Session = undefined;
     try session.init();

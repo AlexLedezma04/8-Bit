@@ -53,6 +53,13 @@ pub const Session = struct {
     last: u21 = ' ',
     /// The shell is gone.
     ended: bool = false,
+    /// The OSC string being read.
+    osc: std.ArrayList(u8) = .empty,
+    /// What the last output asked to put on the clipboard.
+    copied: ?[:0]u8 = null,
+
+    /// Longer strings are dropped.
+    const max_osc = 1 << 20;
 
     /// What the program asked for.
     const Modes = struct {
@@ -71,11 +78,39 @@ pub const Session = struct {
     }
 
     pub fn deinit(self: *Session) void {
+        self.forgetCopied();
+        self.osc.deinit(self.grid.allocator);
         self.grid.deinit();
+    }
+
+    fn forgetCopied(self: *Session) void {
+        if (self.copied) |text| self.grid.allocator.free(text);
+        self.copied = null;
+    }
+
+    /// OSC 52 copies: `52`, where to (`c` or nothing for the clipboard) and
+    /// the text in base64. A `?` asks for the clipboard and gets no answer.
+    /// ESC is refused: in a paste, it could make the shell run the rest.
+    fn copy(self: *Session, osc: []const u8) !void {
+        var parts = std.mem.splitScalar(u8, osc, ';');
+        if (!std.mem.eql(u8, parts.first(), "52")) return;
+        const to = parts.next() orelse return;
+        if (to.len > 0 and std.mem.indexOfScalar(u8, to, 'c') == null) return;
+        const encoded = std.mem.trimEnd(u8, parts.rest(), "=");
+        if (encoded.len == 0) return;
+        const decoder = std.base64.standard_no_pad.Decoder;
+        const allocator = self.grid.allocator;
+        const text = try allocator.allocSentinel(u8, try decoder.calcSizeForSlice(encoded), 0);
+        errdefer allocator.free(text);
+        try decoder.decode(text, encoded);
+        if (!std.unicode.utf8ValidateSlice(text) or std.mem.indexOfAny(u8, text, "\x00\x1b") != null) return error.NotText;
+        self.forgetCopied();
+        self.copied = text;
     }
 
     /// What the shell wrote.
     pub fn output(self: *Session, bytes: []const u8) void {
+        self.forgetCopied();
         self.parser.feed(bytes, Handler{ .session = self });
     }
 
@@ -182,6 +217,17 @@ const Handler = struct {
             '\n', 0x0b, 0x0c => grid.lineFeed(),
             '\r' => grid.carriageReturn(),
             else => {},
+        }
+    }
+
+    pub fn osc(self: Handler, part: vt.Osc) void {
+        const session = self.session;
+        const text = &session.osc;
+        switch (part) {
+            .start => text.clearRetainingCapacity(),
+            // One byte too many tells that it is too long.
+            .byte => |byte| if (text.items.len <= Session.max_osc) text.append(session.grid.allocator, byte) catch {},
+            .end => if (text.items.len <= Session.max_osc) session.copy(text.items) catch {},
         }
     }
 
@@ -443,6 +489,67 @@ test "clicks, drags and moves go to a program as far as it asks for them" {
     // The mouse is free again once the program is gone.
     session.end();
     try testing.expect(!session.takesMouse());
+}
+
+test "a program can copy text, but not read the clipboard" {
+    var port: FakePort = .{};
+    defer port.deinit();
+    var session: Session = try .init(testing.allocator, .of(FakePort, &port), 10, 3, 100);
+    defer session.deinit();
+    const Case = struct { []const u8, ?[]const u8 };
+    for ([_]Case{
+        .{ "\x1b]52;c;aMOxIQ==\x07", "h\u{F1}!" },
+        // Without the padding, to no place in particular, ended by ST.
+        .{ "\x1b]52;;aMOxIQ\x1b\\", "h\u{F1}!" },
+        .{ "\x1b]52;c;b25l\x07\x1b]52;c;dHdv\x07", "two" },
+        .{ "\x1b]52;c;b25l\x07\x1b]52;c;?\x07", "one" },
+        .{ "\x1b]52;c;?\x07", null },
+        .{ "\x1b]52;c;\x07", null },
+        .{ "\x1b]52;c;not base64\x07", null },
+        .{ "\x1b]52;p;b25l\x07", null },
+        .{ "\x1b]52\x07", null },
+        .{ "\x1b]0;c;b25l\x07", null },
+        // Cut short.
+        .{ "\x1b]52;c;b25l\x18", null },
+        .{ "\x1b]52;c;b25l\x1b[m", null },
+        // ESC, a byte that is no UTF-8, and 0.
+        .{ "\x1b]52;c;YRti\x07", null },
+        .{ "\x1b]52;c;/w==\x07", null },
+        .{ "\x1b]52;c;AA==\x07", null },
+    }) |case| {
+        // Also when each byte comes in a read of its own.
+        session.output(case[0]);
+        try testing.expectEqualDeep(case[1], @as(?[]const u8, session.copied));
+        for (case[0][0 .. case[0].len - 1]) |byte| session.output(&.{byte});
+        session.output(case[0][case[0].len - 1 ..]);
+        const last = if (std.mem.endsWith(u8, case[0], "?\x07")) null else case[1];
+        try testing.expectEqualDeep(last, @as(?[]const u8, session.copied));
+    }
+    // It is asked for once.
+    session.output("\x1b]52;c;b25l\x07");
+    session.output("$ ");
+    try testing.expectEqual(@as(?[:0]u8, null), session.copied);
+    try testing.expectEqualStrings("", port.sent.items);
+    try expectRow(&session, 0, "$");
+}
+
+test "a copy too long is dropped, and the next one works" {
+    var port: FakePort = .{};
+    defer port.deinit();
+    var session: Session = try .init(testing.allocator, .of(FakePort, &port), 10, 3, 100);
+    defer session.deinit();
+    var chunk: [4096]u8 = undefined;
+    for (&chunk, 0..) |*byte, i| byte.* = "YWFh"[i % 4];
+    for ([_]usize{ 200, 257 }) |chunks| {
+        session.output("\x1b]52;c;");
+        for (0..chunks) |_| session.output(&chunk);
+        session.output("\x07");
+        const len = if (session.copied) |text| text.len else 0;
+        try testing.expectEqual(@as(usize, if (chunks == 200) 200 * 4096 / 4 * 3 else 0), len);
+    }
+    try testing.expect(session.osc.items.len <= Session.max_osc + 1);
+    session.output("\x1b]52;c;b25l\x07");
+    try testing.expectEqualStrings("one", session.copied.?);
 }
 
 test "resize goes to the shell; an ended shell says so" {

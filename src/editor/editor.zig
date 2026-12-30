@@ -740,8 +740,8 @@ pub const Editor = struct {
     pub fn receive(self: *Editor, posted: Posted) ?Request {
         switch (posted) {
             .terminal => |output| {
-                self.terminals.receive(output);
                 self.disk_check_ms = self.shared.now_ms + disk_rest_ms;
+                return .{ .copy = self.terminals.receive(output) orelse return null };
             },
             .git => |job| {
                 defer self.refreshVisible();
