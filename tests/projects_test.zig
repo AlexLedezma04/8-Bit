@@ -496,16 +496,16 @@ test "a hidden terminal that never stops does not hold up the project on screen"
     var session: Session = undefined;
     try withThree(&session);
     defer session.deinit();
-    // Before and after the one on screen.
-    for ([_][]const u8{ "alt+page_down", "alt+page_down" }) |key| {
+    // Before and after the one on screen. Without line breaks, because
+    // scrolling is slow in debug builds.
+    for (0..2) |_| {
         _ = session.press("ctrl+`");
-        run(&session, "yes");
-        try session.waitForTerminal("y");
-        _ = session.press(key);
+        run(&session, "yes | tr -d '\\n'");
+        try session.waitForTerminal("yyy");
+        _ = session.press("alt+page_up");
     }
-    _ = session.press("alt+page_up");
     try expectShown(&session, "two");
-    _ = session.press("ctrl+c");
+    _ = session.press("ctrl+`");
     run(&session, "echo not''-stuck");
     try session.waitForTerminal("not-stuck");
 }
