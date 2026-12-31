@@ -21,7 +21,9 @@
   Uses your `git` program; everything else works without it.
 - **Terminal built in**: a real pty terminal inside the window, with
   scrollback, wide characters and the symbols terminal programs draw: boxes,
-  blocks, braille and prompt separators need no special font.
+  blocks, braille and prompt separators need no special font. Programs get
+  clicks, drags and the wheel, and can copy to the clipboard (OSC 52) but not
+  read it; hold Shift to select text in them.
 - **Other scripts**: Cyrillic, Greek, Chinese, Japanese, Korean and more, drawn
   with the fonts installed on your system (fontconfig on Linux).
   Emoji are in color if a color emoji font is installed (on Debian and Ubuntu:

@@ -1,7 +1,7 @@
 //! The VT/ANSI parser: a state machine after the classic DEC parser that
 //! turns the bytes a program writes into actions. UTF-8 and sequences may
-//! be split across reads; the state carries over. OSC, DCS and the other
-//! strings are read and dropped. SDL-free.
+//! be split across reads; the state carries over. Strings other than OSC
+//! are read and dropped. SDL-free.
 const std = @import("std");
 
 /// A control sequence: `ESC [`, an optional private marker, numbers split by
@@ -30,14 +30,19 @@ pub const Csi = struct {
 /// byte (like `(` for character sets), and the final byte.
 pub const Esc = struct { intermediate: u8 = 0, final: u8 };
 
+/// A part of an OSC string. One that is cut short has no `end`.
+pub const Osc = union(enum) { start, byte: u8, end };
+
 const State = enum { ground, escape, csi, csi_ignore, string, string_escape };
 
 /// `feed` calls these methods of the handler:
-/// `print(u21)`, `control(u8)`, `csi(*const Csi)` and `esc(Esc)`.
+/// `print(u21)`, `control(u8)`, `csi(*const Csi)`, `esc(Esc)` and `osc(Osc)`.
 pub const Parser = struct {
     state: State = .ground,
     csi_seq: Csi = .{},
     esc_intermediate: u8 = 0,
+    /// The string being read is an OSC.
+    in_osc: bool = false,
     /// Bytes of a UTF-8 character that came in an earlier read.
     utf8: [4]u8 = undefined,
     utf8_len: u3 = 0,
@@ -76,9 +81,9 @@ pub const Parser = struct {
             .csi => self.csi(byte, handler),
             .csi_ignore => if (byte >= 0x40 and byte <= 0x7e) self.toGround() else if (byte < 0x20) handler.control(byte),
             // BEL ends an OSC string, as xterm allows.
-            .string => if (byte == 0x07) self.toGround(),
+            .string => if (byte == 0x07) self.endString(handler) else if (self.in_osc) handler.osc(.{ .byte = byte }),
             // `ESC \` ends a string; anything else starts a new sequence.
-            .string_escape => if (byte == '\\') self.toGround() else {
+            .string_escape => if (byte == '\\') self.endString(handler) else {
                 self.enter(.escape);
                 self.escape(byte, handler);
             },
@@ -107,13 +112,22 @@ pub const Parser = struct {
             0x20...0x2f => self.esc_intermediate = byte,
             '[' => if (self.esc_intermediate == 0) self.enter(.csi) else self.endEsc(byte, handler),
             // OSC, DCS, SOS, PM and APC strings.
-            ']', 'P', 'X', '^', '_' => if (self.esc_intermediate == 0) self.enter(.string) else self.endEsc(byte, handler),
+            ']', 'P', 'X', '^', '_' => if (self.esc_intermediate == 0) {
+                self.enter(.string);
+                self.in_osc = byte == ']';
+                if (self.in_osc) handler.osc(.start);
+            } else self.endEsc(byte, handler),
             else => self.endEsc(byte, handler),
         }
     }
 
     fn endEsc(self: *Parser, byte: u8, handler: anytype) void {
         handler.esc(.{ .intermediate = self.esc_intermediate, .final = byte });
+        self.toGround();
+    }
+
+    fn endString(self: *Parser, handler: anytype) void {
+        if (self.in_osc) handler.osc(.end);
         self.toGround();
     }
 
@@ -181,6 +195,13 @@ const Recorder = struct {
     pub fn esc(self: *Recorder, seq: Esc) void {
         self.add("(esc {c}{c})", .{ if (seq.intermediate == 0) ' ' else seq.intermediate, seq.final });
     }
+    pub fn osc(self: *Recorder, part: Osc) void {
+        switch (part) {
+            .start => self.add("{{", .{}),
+            .byte => |byte| self.add("{c}", .{byte}),
+            .end => self.add("}}", .{}),
+        }
+    }
 };
 
 fn expectParsed(reads: []const []const u8, expected: []const u8) !void {
@@ -220,11 +241,12 @@ test "param falls back to a default" {
     try testing.expectEqual(@as(u16, 1), seq.param(5, 1));
 }
 
-test "ESC sequences; strings ended by BEL or ST are dropped" {
+test "ESC sequences; strings end with BEL or ST, and only OSC is passed on" {
     try expectParsed(&.{"\x1b7\x1b(0\x1bM"}, "(esc  7)(esc (0)(esc  M)");
-    try expectParsed(&.{"\x1b]0;my title\x07x"}, "x");
-    try expectParsed(&.{ "\x1b]2;a", "b\x1b\\y" }, "y");
+    try expectParsed(&.{"\x1b]0;my title\x07x"}, "{0;my title}x");
+    try expectParsed(&.{ "\x1b]2;a", "b\x1b\\y" }, "{2;ab}y");
     try expectParsed(&.{"\x1bPq#0;1\x1b\\z"}, "z");
-    // CAN stops a sequence.
+    // CAN stops a sequence, and so does the start of another one.
+    try expectParsed(&.{"\x1b]2;a\x18b\x1b]2;c\x1b7"}, "{2;ab{2;c(esc  7)");
     try expectParsed(&.{"\x1b[12\x18a"}, "a");
 }

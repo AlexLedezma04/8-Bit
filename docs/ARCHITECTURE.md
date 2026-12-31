@@ -274,16 +274,20 @@ third_party/      vendored C dependencies (SDL3, stb_truetype)
   signal back at its default, even ones the editor ignores.
 - `terminal/vt.zig` is the parser, after the classic DEC state machine. Its
   state carries over between reads, so split UTF-8 and split sequences work.
-  OSC and DCS strings are read and dropped.
+  Strings other than OSC are read and dropped.
 - `terminal/grid.zig` is the screen: cells, cursor, scroll region, alternate
   screen and the scrollback, a ring of lines without their blank ends.
   Resizing cuts or pads lines and never reflows.
 - `terminal/keys.zig` turns keys into bytes; typed text comes from text events.
 - `terminal/terminal.zig` has `Session`: it maps parser actions to the grid
-  and answers status queries. A program that asks for the mouse (modes
-  1000, 1002, 1003; SGR with 1006) gets the wheel as mouse reports;
-  otherwise the wheel scrolls back. It gets the shell as a `Port` (write, resize),
-  so its tests use a fake one.
+  and answers status queries. A program that asks for the mouse gets
+  mouse reports: the wheel and clicks (mode 1000), drags too (1002), all
+  moves too (1003), as SGR with 1006. Without one, or scrolled back, a drag
+  selects and the wheel scrolls; with Shift a drag always selects. `Session`
+  gets the shell as a `Port` (write, resize), so its tests use a fake one.
+  Of the OSC strings only 52 does something: its text comes back from
+  `Terminals.receive` and becomes a `copy` request. It is output like any
+  other, so only plain text is taken and the clipboard is never sent back.
 - `editor/terminals.zig` owns the terminals. The pty thread posts output
   through the mailbox with the terminal's id; output of a closed one is dropped.
   The main loop takes output for 10 ms at most before it draws and reads keys

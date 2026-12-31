@@ -115,8 +115,8 @@ pub const Terminals = struct {
     }
 
     /// Takes output from the mailbox and frees it. Output of a terminal
-    /// that was closed is dropped.
-    pub fn receive(self: *Terminals, output: Output) void {
+    /// that was closed is dropped. Returns text the program wants copied.
+    pub fn receive(self: *Terminals, output: Output) ?[:0]const u8 {
         defer if (output.bytes) |bytes| self.allocator.free(bytes);
         for (self.list.items) |item| {
             if (item.id != output.id) continue;
@@ -124,8 +124,9 @@ pub const Terminals = struct {
                 _ = item.unread.fetchSub(bytes.len, .monotonic);
                 item.session.output(bytes);
             } else item.session.end();
-            return;
+            return item.session.copied;
         }
+        return null;
     }
 
     /// Stops the shell of a terminal and removes it.

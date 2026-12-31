@@ -1,8 +1,9 @@
 //! The terminal panel of the bottom dock: a tab per terminal, and the screen
 //! of the one shown, drawn with `drawText` like the editor. Keys go to the
 //! shell except the few that work everywhere. Drag selects, Ctrl+Shift+C
-//! copies, Ctrl+Shift+V pastes, the wheel scrolls back (or goes to a program
-//! that asks for the mouse), Ctrl+Tab switches.
+//! copies, Ctrl+Shift+V pastes, the wheel scrolls back, Ctrl+Tab switches.
+//! A program that asks for the mouse gets the wheel and the clicks instead;
+//! Shift and a drag still selects, as in other terminals.
 const std = @import("std");
 const utf8 = @import("../../core/utf8.zig");
 const editor_zig = @import("../../editor/editor.zig");
@@ -13,6 +14,7 @@ const Command = @import("../../editor/commands.zig").Command;
 const keymap = @import("../../editor/keymap.zig");
 const grid_zig = @import("../../terminal/grid.zig");
 const Grid = grid_zig.Grid;
+const Session = @import("../../terminal/terminal.zig").Session;
 const Cell = grid_zig.Cell;
 const layout = @import("../layout.zig");
 const Rect = layout.Rect;
@@ -41,6 +43,10 @@ pub const TerminalPanel = struct {
     anchor: ?Point = null,
     head: Point = .{ .line = 0, .col = 0 },
     selecting: bool = false,
+    /// The press a program got: the drag and the release are for it too.
+    held: ?event.MouseDown = null,
+    /// The cell the program was last told of; moves inside it are not sent.
+    told: ?[2]usize = null,
 
     pub fn deinit(self: *TerminalPanel) void {
         self.items.deinit(self.editor.allocator);
@@ -54,6 +60,8 @@ pub const TerminalPanel = struct {
             self.shown_id = shown.id;
             self.typed();
             self.selecting = false;
+            self.held = null;
+            self.told = null;
         }
         return shown;
     }
@@ -142,16 +150,34 @@ pub const TerminalPanel = struct {
                     if (hit.close) self.editor.closeTerminal(hit.index) else self.editor.terminals.active = hit.index;
                     return .yes;
                 }
+                if (!area.contains(mouse.x, mouse.y)) return .yes;
+                if (self.programHasMouse(session) and !mouse.mods.shift) {
+                    self.letGo(session);
+                    self.anchor = null;
+                    self.held = mouse;
+                    self.told = cellAt(&session.grid, area, metrics, mouse.x, mouse.y);
+                    session.mouse(.press, mouse.button, mouse.mods, self.told.?);
+                    return .yes;
+                }
                 if (mouse.button != .left) return .yes;
                 self.anchor = self.pointAt(&session.grid, area, metrics, mouse.x, mouse.y);
                 self.head = self.anchor.?;
                 self.selecting = true;
             },
             .mouse_move => |mouse| {
-                if (!self.selecting or !mouse.left_down) return .no;
-                self.head = self.pointAt(&session.grid, area, metrics, mouse.x, mouse.y);
+                if (self.selecting) {
+                    if (!mouse.left_down) return .no;
+                    self.head = self.pointAt(&session.grid, area, metrics, mouse.x, mouse.y);
+                    return .yes;
+                }
+                if (self.held == null and !(self.programHasMouse(session) and area.contains(mouse.x, mouse.y))) return .no;
+                const cell = cellAt(&session.grid, area, metrics, mouse.x, mouse.y);
+                if (std.meta.eql(self.told, cell)) return .no;
+                self.told = cell;
+                if (self.held) |held| session.mouse(.move, held.button, held.mods, cell) else session.mouse(.move, null, .{}, cell);
             },
             .mouse_up => {
+                self.letGo(session);
                 self.selecting = false;
                 if (self.anchor) |anchor| if (std.meta.eql(anchor, self.head)) {
                     self.anchor = null;
@@ -159,14 +185,29 @@ pub const TerminalPanel = struct {
             },
             .wheel => |wheel| {
                 const rows: isize = @intFromFloat(wheel.dy);
-                const col, const row = cellAt(&session.grid, area, metrics, wheel.x, wheel.y);
-                if (session.wheel(rows, @min(col, session.grid.cols - 1), row)) return .yes;
+                if (self.programHasMouse(session)) {
+                    session.wheel(rows, cellAt(&session.grid, area, metrics, wheel.x, wheel.y));
+                    return .yes;
+                }
                 const offset = @as(isize, @intCast(self.offset)) + rows;
                 self.offset = @intCast(std.math.clamp(offset, 0, @as(isize, @intCast(session.grid.scrollbackCount()))));
             },
             else => return .no,
         }
         return .yes;
+    }
+
+    /// The program asks for the mouse and its screen is the one shown, not
+    /// lines scrolled back to.
+    fn programHasMouse(self: *const TerminalPanel, session: *const Session) bool {
+        return session.takesMouse() and self.offset == 0;
+    }
+
+    /// Tells the program that the button it knows of was let go.
+    fn letGo(self: *TerminalPanel, session: *Session) void {
+        const held = self.held orelse return;
+        self.held = null;
+        session.mouse(.release, held.button, held.mods, self.told.?);
     }
 
     /// Typing shows the bottom again and ends a selection.
@@ -188,17 +229,19 @@ pub const TerminalPanel = struct {
         return grid.lineCount() - grid.rows - @min(self.offset, grid.scrollbackCount());
     }
 
-    /// The column and screen row under a pixel. The column may be one past
-    /// the last, so a selection can take the whole line.
+    /// The column and row on screen under a pixel, or the nearest.
     fn cellAt(grid: *const Grid, area: Rect, metrics: Metrics, x: f32, y: f32) [2]usize {
         const col: usize = @intFromFloat(@max(0, x - area.x) / metrics.cell);
         const row: usize = @intFromFloat(@max(0, y - area.y) / metrics.row);
-        return .{ @min(col, grid.cols), @min(row, grid.rows - 1) };
+        return .{ @min(col, grid.cols - 1), @min(row, grid.rows - 1) };
     }
 
+    /// The column may be one past the last, so a selection can take the
+    /// whole line.
     fn pointAt(self: *const TerminalPanel, grid: *const Grid, area: Rect, metrics: Metrics, x: f32, y: f32) Point {
-        const col, const row = cellAt(grid, area, metrics, x, y);
-        return .{ .line = @min(self.firstLine(grid) + row, grid.lineCount() - 1), .col = col };
+        _, const row = cellAt(grid, area, metrics, x, y);
+        const col: usize = @intFromFloat(@max(0, x - area.x) / metrics.cell);
+        return .{ .line = @min(self.firstLine(grid) + row, grid.lineCount() - 1), .col = @min(col, grid.cols) };
     }
 
     /// The selection from its first cell up to, not including, its end.
