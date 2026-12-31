@@ -257,21 +257,25 @@ pub const Session = struct {
     }
 
     /// Takes what the shells of terminals write until `part` is on screen.
+    /// As in the main loop, all that comes in 10 ms is drawn at once: a draw
+    /// for each piece is too slow for a program that never stops printing.
     /// Fails after 10 seconds, showing what is on screen.
     pub fn waitForTerminal(self: *Session, part: []const u8) !void {
         const clock: std.Io.Clock = .awake;
         const deadline = clock.now(testing.io).addDuration(.fromMilliseconds(10_000));
         while (!self.shows(part)) {
-            if (clock.now(testing.io).nanoseconds > deadline.nanoseconds) {
+            const start_ns = clock.now(testing.io).nanoseconds;
+            if (start_ns > deadline.nanoseconds) {
                 for (self.recorder.texts.items) |item| std.debug.print("{d}: {s}\n", .{ item.y, item.text });
                 std.debug.print("not on screen: {s}\n", .{part});
                 return error.Timeout;
             }
-            _ = self.projects.receive() orelse {
-                std.Thread.yield() catch {};
-                continue;
-            };
-            self.draw();
+            var used = false;
+            while (self.projects.receive()) |handled| {
+                if (handled.used) used = true;
+                if (clock.now(testing.io).nanoseconds - start_ns > 10 * std.time.ns_per_ms) break;
+            }
+            if (used) self.draw() else std.Thread.yield() catch {};
         }
     }
 };
