@@ -10,6 +10,8 @@ const Area = app.editor.editor.Area;
 const Request = app.editor.editor.Request;
 const windows = builtin.os.tag == .windows;
 
+const nothing: ?Request = null;
+
 /// A command that prints `first-second`, while the command line itself
 /// does not show it, so the screen tells the two apart.
 fn echo(comptime first: []const u8, comptime second: []const u8) []const u8 {
@@ -243,6 +245,196 @@ test "the wheel goes to a fullscreen program that asks for the mouse" {
     _ = session.press("enter");
     try session.waitForTerminal("wheel-64;5;");
     try testing.expectEqual(@as(usize, 0), session.workbench.terminal.offset);
+}
+
+/// Runs a program that asks for the mouse with `modes` and waits. What it
+/// gets shows on screen, with `^[` for ESC. Returns its screen, 8 by 16
+/// pixels a cell. Most of the first column is the sidebar's resize grip.
+fn runMouse(session: *Session, comptime modes: []const u8) !app.ui.layout.Rect {
+    _ = session.press("ctrl+`");
+    run(session, "printf '\\033[2J\\033[H" ++ modes ++ "re''ady\\n'; cat >/dev/null");
+    try session.waitForTerminal("ready");
+    return session.workbench.frame().bottom.?.splitTop(24)[1];
+}
+
+const sgr = "\\033[?1006h";
+
+fn moveTo(session: *Session, x: f32, y: f32, left_down: bool) void {
+    _ = session.send(.{ .mouse_move = .{ .x = x, .y = y, .left_down = left_down } });
+}
+
+test "clicks go to a program that asks for the mouse, at the cell under them" {
+    if (windows) return error.SkipZigTest;
+    var session: Session = undefined;
+    try session.init();
+    defer session.deinit();
+    const screen = try runMouse(&session, "\\033[?1000h" ++ sgr);
+
+    _ = session.click(screen.x + 8 * 4 + 2, screen.y + 16 * 2 + 2);
+    try session.waitForTerminal("^[[<0;5;3M^[[<0;5;3m");
+    _ = session.rightClick(screen.x + 9, screen.y + 1);
+    try session.waitForTerminal("^[[<2;2;1M^[[<2;2;1m");
+    // A click from elsewhere gives focus and is a click too.
+    _ = session.press("ctrl+shift+e");
+    _ = session.click(screen.x + 8 * 9, screen.y + 1);
+    try testing.expectEqual(Area.bottom, session.editor.focus);
+    try session.waitForTerminal("^[[<0;10;1M^[[<0;10;1m");
+
+    // It asked for clicks only. The tabs and the rest of the window are not
+    // its screen: the + opens a terminal and the x closes it.
+    _ = session.press("enter");
+    session.drag(screen.x + 8 * 20, screen.y + 1, screen.x + 8 * 30, screen.y + 1);
+    try session.waitForTerminal("^[[<0;21;1M^[[<0;31;1m");
+    const tab = textAt(&session, "Terminal 1");
+    _ = session.click(tab.x + 2, tab.y + 4);
+    _ = session.click(screen.x + 8 * 62, tab.y + 4);
+    _ = session.press("ctrl+shift+`");
+    try testing.expectEqual(@as(usize, 2), session.editor.terminals.list.items.len);
+    _ = session.click(session.last("\u{D7}").?.x + 1, tab.y + 4);
+    try testing.expectEqual(@as(usize, 1), session.editor.terminals.list.items.len);
+    _ = session.click(screen.x + 8 * 3, screen.y + 16 * 5);
+    try session.waitForTerminal("^[[<0;4;6M^[[<0;4;6m");
+    try testing.expect(!session.shows("<0;63;") and !session.shows("<32;"));
+}
+
+test "drags and moves go to a program that asks for them; Shift and a drag selects" {
+    if (windows) return error.SkipZigTest;
+    var session: Session = undefined;
+    try session.init();
+    defer session.deinit();
+    const screen = try runMouse(&session, "\\033[?1003h" ++ sgr);
+    const ready = textAt(&session, "ready");
+
+    // Moves inside one cell, over the tabs and outside the panel are not sent.
+    moveTo(&session, screen.x + 8 * 6, screen.y + 1, false);
+    moveTo(&session, screen.x + 8 * 6 + 5, screen.y + 9, false);
+    moveTo(&session, screen.x + 8 * 7, screen.y - 5, false);
+    moveTo(&session, screen.x + 8 * 7, screen.y - 100, false);
+    moveTo(&session, -1, -1, false);
+    moveTo(&session, screen.x + 8 * 8, screen.y + 1, false);
+    try session.waitForTerminal("<35;9;1M");
+    _ = textAt(&session, "^[[<35;7;1M^[[<35;9;1M");
+    // A drag goes on outside the panel, at the nearest cell.
+    session.drag(screen.x + 8 * 2, screen.y + 1, screen.x + 8 * 3, 0);
+    try session.waitForTerminal("^[[<0;3;1M^[[<32;4;1M^[[<0;4;1m");
+    try testing.expectEqual(nothing, session.press("ctrl+shift+c"));
+
+    // With Shift the mouse is the terminal's, and the program hears nothing.
+    const shift: app.platform.event.Mods = .{ .shift = true };
+    _ = session.send(.{ .mouse_down = .{ .x = ready.x + 8 * 5 + 1, .y = ready.y + 4, .button = .left, .clicks = 1, .mods = shift } });
+    moveTo(&session, ready.x + 1, ready.y + 4, true);
+    _ = session.send(.mouse_up);
+    try testing.expectEqualStrings("ready", session.press("ctrl+shift+c").?.copy);
+    try testing.expect(!session.shows("<4;") and !session.shows("<32;6;"));
+    // A click for the program ends the selection.
+    _ = session.click(screen.x + 9, screen.y + 16 * 3);
+    try testing.expectEqual(nothing, session.press("ctrl+shift+c"));
+}
+
+test "a held button is let go when another project or button takes over" {
+    if (windows) return error.SkipZigTest;
+    var session: Session = undefined;
+    try session.init();
+    defer session.deinit();
+    const screen = try runMouse(&session, "\\033[?1002h" ++ sgr);
+    const down = struct {
+        fn at(target: *Session, button: app.platform.event.MouseButton, x: f32, y: f32) void {
+            _ = target.send(.{ .mouse_down = .{ .x = x, .y = y, .button = button, .clicks = 1, .mods = .{} } });
+        }
+    }.at;
+    down(&session, .left, screen.x + 9, screen.y + 1);
+    down(&session, .right, screen.x + 17, screen.y + 1);
+    _ = session.send(.mouse_up);
+    _ = session.send(.mouse_up);
+    try session.waitForTerminal("^[[<0;2;1M^[[<0;2;1m^[[<2;3;1M^[[<2;3;1m");
+
+    down(&session, .left, screen.x + 25, screen.y + 1);
+    try session.open(session.path("a"));
+    _ = session.send(.mouse_up);
+    _ = session.press("alt+page_up");
+    try session.waitForTerminal("^[[<0;4;1M^[[<0;4;1m");
+}
+
+test "scrolled back, the mouse is the terminal's even if the program asks for it" {
+    if (windows) return error.SkipZigTest;
+    var session: Session = undefined;
+    try session.init();
+    defer session.deinit();
+    _ = session.press("ctrl+`");
+    run(&session, "seq -f L%g. 1 60; cat >/dev/null");
+    try session.waitForTerminal("L60.");
+    const line = textAt(&session, "L60.");
+    const wheel = struct {
+        fn by(target: *Session, at: app.ui.canvas.Recorder.Text, dy: f32) void {
+            _ = target.send(.{ .wheel = .{ .x = at.x + 9, .y = at.y, .dx = 0, .dy = dy, .mods = .{} } });
+        }
+    }.by;
+    wheel(&session, line, 2);
+    const terminal = &session.workbench.terminal;
+    try testing.expectEqual(@as(usize, 6), terminal.offset);
+    session.editor.terminals.current().?.session.output("\x1b[?1003h\x1b[?1006h");
+    const above = textAt(&session, "L50.");
+    session.drag(above.x + 4 * 8 + 1, above.y + 4, above.x + 1, above.y + 4);
+    try testing.expectEqualStrings("L50.", session.press("ctrl+shift+c").?.copy);
+    // The wheel gets back down, and from there on it is the program's.
+    wheel(&session, line, -2);
+    try testing.expectEqual(@as(usize, 0), terminal.offset);
+    wheel(&session, line, -1);
+    try session.waitForTerminal("^[[<65;2;");
+    try testing.expect(!session.shows("[<0;") and !session.shows("[<64;"));
+}
+
+test "the mouse selects again once the program gives it back or is gone" {
+    if (windows) return error.SkipZigTest;
+    var session: Session = undefined;
+    try session.init();
+    defer session.deinit();
+    const screen = try runMouse(&session, "\\033[?1000h" ++ sgr);
+    _ = session.press("ctrl+c");
+    run(&session, "printf '\\033[2J\\033[H\\033[?1000lfr''ee\\n'");
+    try session.waitForTerminal("free");
+    session.drag(screen.x + 8 * 4 + 1, screen.y + 4, screen.x + 1, screen.y + 4);
+    try testing.expectEqualStrings("free", session.press("ctrl+shift+c").?.copy);
+
+    // A shell that ends with the mouse still asked for: Enter closes it, and
+    // the wheel scrolls back.
+    run(&session, "seq 1 60; printf '\\033[?1000h'; exit");
+    try session.waitForTerminal("[Process ended");
+    _ = session.send(.{ .wheel = .{ .x = screen.x + 8, .y = screen.y + 8, .dx = 0, .dy = 2, .mods = .{} } });
+    try testing.expect(session.workbench.terminal.offset > 0);
+    _ = session.click(screen.x + 8, screen.y + 8);
+}
+
+test "a program copies text to the clipboard, also from a project that is not shown" {
+    if (windows) return error.SkipZigTest;
+    var session: Session = undefined;
+    try session.init();
+    defer session.deinit();
+    const copied = struct {
+        /// The next request that the output of a terminal makes.
+        fn next(target: *Session) ![]const u8 {
+            const clock: std.Io.Clock = .awake;
+            const deadline = clock.now(testing.io).addDuration(.fromMilliseconds(10_000));
+            while (clock.now(testing.io).nanoseconds < deadline.nanoseconds) {
+                const handled = target.projects.receive() orelse {
+                    std.Thread.yield() catch {};
+                    continue;
+                };
+                if (handled.request) |request| return request.copy;
+            }
+            return error.Timeout;
+        }
+    }.next;
+    _ = session.press("ctrl+`");
+    run(&session, "printf '\\033]52;c;aMOxIQ==\\007'");
+    try testing.expectEqualStrings("h\u{F1}!", try copied(&session));
+
+    run(&session, "sleep 0.3; printf '\\033]52;c;b25l\\007'");
+    try session.open(session.path("a"));
+    const shown = session.editor;
+    try testing.expectEqualStrings("one", try copied(&session));
+    session.draw();
+    try testing.expectEqual(shown, session.editor);
 }
 
 test "the terminal button in the status bar and Alt+T show and hide the terminal" {

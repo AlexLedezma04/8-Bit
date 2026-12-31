@@ -237,8 +237,8 @@ pub const Workbench = struct {
                     editor.dock(if (edge == .sidebar) .sidebar else .bottom).size = self.frame().sizeAt(edge, self.metrics(), mouse.x, mouse.y);
                     return .yes;
                 }
-                // Without a capture only hover colors change.
-                return self.toPanel(self.captured orelse return .yes, ev);
+                // Hover colors change with every move.
+                if (self.captured orelse self.areaAt(mouse.x, mouse.y)) |area| _ = self.toPanel(area, ev);
             },
             .mouse_up => {
                 self.dragging = null;
