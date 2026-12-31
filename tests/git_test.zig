@@ -81,7 +81,7 @@ test "no repository, and git that is not installed: no Git tab" {
     var session: Session = undefined;
     try session.init();
     defer session.deinit();
-    const editor = &session.editor;
+    const editor = session.editor;
     try testing.expect(session.last("Git") != null);
     _ = session.press("ctrl+shift+g");
     try testing.expectEqual(app.editor.editor.SidePanel.git, editor.sidePanel());
@@ -98,7 +98,7 @@ test "no repository, and git that is not installed: no Git tab" {
     try testing.expectEqualStrings("", editor.status().branch);
 
     editor.openFolder(session.folderPath());
-    editor.settings.git = "no-such-git-8bit";
+    editor.shared.settings.git = "no-such-git-8bit";
     _ = session.send(.{ .focus = true });
     _ = session.waitForGit();
     try expectMessage(&session, "git is not installed: git features are off");
@@ -114,7 +114,7 @@ test "gutter markers follow the text after a short delay, F7 jumps between chang
     var session: Session = undefined;
     try session.init();
     defer session.deinit();
-    const editor = &session.editor;
+    const editor = session.editor;
     try session.write("c.txt", "one\ntwo\nthree\nfour\nfive\nsix\n");
     try session.git(&.{ "add", "-A" });
     try session.git(&.{ "commit", "-q", "-m", "First" });
@@ -123,12 +123,12 @@ test "gutter markers follow the text after a short delay, F7 jumps between chang
     try testing.expectEqual(@as(usize, 0), markerCount(&session));
 
     // A changed line: nothing until the text has rested.
-    editor.now_ms = 1000;
+    editor.shared.now_ms = 1000;
     _ = session.press("end");
     session.typeKeys("!");
     try testing.expect(!editor.tick());
     try testing.expectEqual(@as(?u64, app.editor.tracking.delay_ms), editor.timeLeft());
-    editor.now_ms += app.editor.tracking.delay_ms;
+    editor.shared.now_ms += app.editor.tracking.delay_ms;
     try testing.expect(editor.tick());
     try testing.expectEqual(@as(usize, 1), markerCount(&session));
 
@@ -143,9 +143,9 @@ test "gutter markers follow the text after a short delay, F7 jumps between chang
     _ = session.press("delete");
     // The main loop ticks after every event; the delay starts again with each change.
     _ = editor.tick();
-    editor.now_ms += app.editor.tracking.delay_ms - 1;
+    editor.shared.now_ms += app.editor.tracking.delay_ms - 1;
     try testing.expect(!editor.tick());
-    editor.now_ms += 1;
+    editor.shared.now_ms += 1;
     try testing.expect(editor.tick());
     try testing.expectEqual(@as(usize, 3), markerCount(&session));
 
@@ -175,7 +175,7 @@ test "diff viewer: a file beside its text at HEAD, from Alt+D or the panel; a co
     var session: Session = undefined;
     try session.init();
     defer session.deinit();
-    const editor = &session.editor;
+    const editor = session.editor;
     try session.write("main.zig", "const a = 1;\nconst b = 2;\n");
     try session.git(&.{ "add", "-A" });
     try session.git(&.{ "commit", "-q", "-m", "First" });
@@ -251,7 +251,7 @@ test "git panel: switch with the dock tabs and keys; stage, unstage, discard" {
     var session: Session = undefined;
     try committed(&session);
     defer session.deinit();
-    const editor = &session.editor;
+    const editor = session.editor;
     try session.write("b.txt", "bee changed\n");
     try session.write("new.txt", "new\n");
 
@@ -300,17 +300,17 @@ test "git panel: switch with the dock tabs and keys; stage, unstage, discard" {
     var request = session.press("delete").?;
     try testing.expectEqual(app.editor.editor.Question.discard, request.ask.question);
     try testing.expectEqualStrings("new.txt", request.ask.name);
-    _ = session.workbench.answer(.discard, .cancel);
+    _ = session.answer(.discard, .cancel);
     _ = session.waitForGit();
     try testing.expect(fs.modTime(testing.io, session.path("new.txt")) != null);
     request = session.press("delete").?;
-    _ = session.workbench.answer(.discard, .yes);
+    _ = session.answer(.discard, .yes);
     _ = session.waitForGit();
     try testing.expectEqual(@as(?i96, null), fs.modTime(testing.io, session.path("new.txt")));
     try testing.expect(session.shows("New (0)"));
     _ = session.press("down");
     _ = session.press("delete");
-    _ = session.workbench.answer(.discard, .yes);
+    _ = session.answer(.discard, .yes);
     _ = session.waitForGit();
     try expectText(&session, "b.txt", "bee\n");
     try testing.expect(session.shows("Edited (0)"));
@@ -334,7 +334,7 @@ test "a deleted file opens as text that cannot be edited, and comes back with De
     var session: Session = undefined;
     try committed(&session);
     defer session.deinit();
-    const editor = &session.editor;
+    const editor = session.editor;
     editorOpen(&session, "b.txt");
     try session.git(&.{ "mv", "a/x.txt", "a/y.txt" });
     _ = session.press("ctrl+shift+g");
@@ -356,7 +356,7 @@ test "a deleted file opens as text that cannot be edited, and comes back with De
 
     _ = session.press("alt+1");
     _ = session.press("delete");
-    _ = session.workbench.answer(.discard, .yes);
+    _ = session.answer(.discard, .yes);
     _ = session.waitForGit();
     try expectText(&session, "a/x.txt", "ex\n");
     try testing.expect(session.shows("Deleted (0)"));
@@ -377,7 +377,7 @@ test "commit: a message tab, empty is refused, Ctrl+Enter commits, amend, hook e
     var session: Session = undefined;
     try committed(&session);
     defer session.deinit();
-    const editor = &session.editor;
+    const editor = session.editor;
     try session.write("b.txt", "bee changed\n");
     try session.git(&.{ "add", "b.txt" });
 
@@ -436,7 +436,7 @@ test "history: pages of 200 while scrolling, Enter opens a commit, the history o
     var session: Session = undefined;
     try committed(&session);
     defer session.deinit();
-    const editor = &session.editor;
+    const editor = session.editor;
     var buffer: [32]u8 = undefined;
     for (0..app.git.log.page + 4) |i| {
         try session.git(&.{ "commit", "-q", "--allow-empty", "-m", try std.fmt.bufPrint(&buffer, "Empty {d}", .{i}) });
@@ -477,7 +477,7 @@ test "branches: list with the current one marked, create, switch, git refuses" {
     var session: Session = undefined;
     try committed(&session);
     defer session.deinit();
-    const editor = &session.editor;
+    const editor = session.editor;
 
     _ = session.press("ctrl+shift+g");
     _ = session.press("tab");
@@ -522,7 +522,7 @@ test "blame: gutter text per line, hidden while edited, a click opens the commit
     var session: Session = undefined;
     try committed(&session);
     defer session.deinit();
-    const editor = &session.editor;
+    const editor = session.editor;
     try session.write("b.txt", "bee\nsecond line, long enough to scroll with blame\n");
     try session.git(&.{ "commit", "-q", "-am", "Second line" });
     editorOpen(&session, "b.txt");
@@ -568,11 +568,11 @@ test "a repository made or deleted outside while the folder is open" {
     var session: Session = undefined;
     try committed(&session);
     defer session.deinit();
-    const editor = &session.editor;
+    const editor = session.editor;
     editor.open(session.path("b.txt"));
     session.typeKeys("x");
     _ = session.waitForGit();
-    editor.now_ms += 1000;
+    editor.shared.now_ms += 1000;
     _ = session.waitForGit();
     try testing.expect(editor.file().tracking.markers.items.len > 0);
     try testing.expect(session.inStatusBar("main"));
@@ -632,7 +632,7 @@ fn indexOf(session: *const Session, text: []const u8) usize {
 /// Makes the markers again, as the main loop does once the text rests.
 fn settle(session: *Session) void {
     _ = session.editor.tick();
-    session.editor.now_ms += app.editor.tracking.delay_ms;
+    session.shared.now_ms += app.editor.tracking.delay_ms;
     _ = session.editor.tick();
     session.draw();
 }

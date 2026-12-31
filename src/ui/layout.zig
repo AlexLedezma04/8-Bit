@@ -113,20 +113,21 @@ pub const Frame = struct {
     /// the other, so scrollbars next to it stay free.
     const dock_grip = .{ 2, 6 };
 
-    /// `sidebar` is a width in cells, `bottom` a height in rows.
-    pub fn init(width: f32, height: f32, metrics: Metrics, sidebar: ?u16, bottom: ?u16) Frame {
-        const status_h = @min(metrics.item(), height);
-        var main: Rect = .{ .w = width, .h = height - status_h };
-        var frame: Frame = .{ .sidebar = null, .editor = main, .bottom = null, .status = .{ .y = main.h, .w = width, .h = status_h } };
+    /// Divides `area`. `sidebar` is a width in cells, `bottom` a height in rows.
+    pub fn init(area: Rect, metrics: Metrics, sidebar: ?u16, bottom: ?u16) Frame {
+        const status_h = @min(metrics.item(), area.h);
+        var main = area;
+        main.h -= status_h;
+        var frame: Frame = .{ .sidebar = null, .editor = main, .bottom = null, .status = .{ .x = area.x, .y = main.y + main.h, .w = area.w, .h = status_h } };
         if (sidebar) |cols| {
-            const w = @max(0, @min(@as(f32, @floatFromInt(cols)) * metrics.cell, width - min_editor_cols * metrics.cell));
-            frame.sidebar = .{ .w = w, .h = main.h };
-            main.x = w + 1;
-            main.w = @max(0, width - w - 1);
+            const w = @max(0, @min(@as(f32, @floatFromInt(cols)) * metrics.cell, area.w - min_editor_cols * metrics.cell));
+            frame.sidebar = .{ .x = main.x, .y = main.y, .w = w, .h = main.h };
+            main.x += w + 1;
+            main.w = @max(0, area.w - w - 1);
         }
         if (bottom) |rows| {
             const h = @max(0, @min(@as(f32, @floatFromInt(rows)) * metrics.row, main.h - min_editor_rows * metrics.row));
-            frame.bottom = .{ .x = main.x, .y = main.h - h, .w = main.w, .h = h };
+            frame.bottom = .{ .x = main.x, .y = main.y + main.h - h, .w = main.w, .h = h };
             main.h = @max(0, main.h - h - 1);
         }
         frame.editor = main;
@@ -140,7 +141,7 @@ pub const Frame = struct {
     pub fn edgeAt(self: Frame, x: f32, y: f32) ?Edge {
         if (self.sidebar) |side| {
             const edge = side.x + side.w;
-            if (x >= edge - dock_grip[0] and x <= edge + dock_grip[1] and y < side.h) return .sidebar;
+            if (x >= edge - dock_grip[0] and x <= edge + dock_grip[1] and y >= side.y and y < side.y + side.h) return .sidebar;
         }
         if (self.bottom) |bottom| {
             if (y >= bottom.y - dock_grip[0] and y <= bottom.y + dock_grip[1] and x >= bottom.x) return .bottom;
@@ -151,7 +152,7 @@ pub const Frame = struct {
     /// Dock size for an edge dragged to a pixel: cells or rows.
     pub fn sizeAt(self: Frame, edge: Edge, metrics: Metrics, x: f32, y: f32) u16 {
         const size = switch (edge) {
-            .sidebar => x / metrics.cell,
+            .sidebar => (x - self.status.x) / metrics.cell,
             .bottom => (self.status.y - y) / metrics.row,
         };
         return @intFromFloat(std.math.clamp(@round(size), 2, 500));
@@ -271,24 +272,33 @@ test "metrics scale with the zoom" {
 
 test "the window: sidebar, editor, bottom panel and status bar" {
     const metrics = Metrics.init(1);
-    const plain = Frame.init(800, 600, metrics, null, null);
+    const plain = Frame.init(.{ .w = 800, .h = 600 }, metrics, null, null);
     try testing.expectEqual(Rect{ .w = 800, .h = 576 }, plain.editor);
     try testing.expectEqual(Rect{ .y = 576, .w = 800, .h = 24 }, plain.status);
 
-    const full = Frame.init(800, 600, metrics, 30, 10);
+    const full = Frame.init(.{ .w = 800, .h = 600 }, metrics, 30, 10);
     try testing.expectEqual(Rect{ .w = 240, .h = 576 }, full.sidebar.?);
     try testing.expectEqual(Rect{ .x = 241, .y = 416, .w = 559, .h = 160 }, full.bottom.?);
     try testing.expectEqual(Rect{ .x = 241, .w = 559, .h = 415 }, full.editor);
 
+    // Below a row of tabs everything is lower, and the status bar stays.
+    const lower = Frame.init(.{ .y = 24, .w = 800, .h = 576 }, metrics, 30, 10);
+    try testing.expectEqual(Rect{ .y = 24, .w = 240, .h = 552 }, lower.sidebar.?);
+    try testing.expectEqual(Rect{ .x = 241, .y = 24, .w = 559, .h = 391 }, lower.editor);
+    try testing.expectEqual(full.bottom.?, lower.bottom.?);
+    try testing.expectEqual(full.status, lower.status);
+    try testing.expectEqual(@as(?Frame.Edge, null), lower.edgeAt(242, 23));
+    try testing.expectEqual(@as(?Frame.Edge, .sidebar), lower.edgeAt(242, 24));
+
     // Docks never squeeze the editor away.
-    const big = Frame.init(800, 600, metrics, 500, 500);
+    const big = Frame.init(.{ .w = 800, .h = 600 }, metrics, 500, 500);
     try testing.expectEqual(@as(f32, 800 - 12 * 8), big.sidebar.?.w);
     try testing.expect(big.editor.h >= 4 * 16 - 1);
 }
 
 test "dock edges can be found and dragged" {
     const metrics = Metrics.init(1);
-    const frame = Frame.init(800, 600, metrics, 30, 10);
+    const frame = Frame.init(.{ .w = 800, .h = 600 }, metrics, 30, 10);
     try testing.expectEqual(@as(?Frame.Edge, .sidebar), frame.edgeAt(242, 100));
     try testing.expectEqual(@as(?Frame.Edge, .bottom), frame.edgeAt(400, 414));
     try testing.expectEqual(@as(?Frame.Edge, null), frame.edgeAt(400, 300));

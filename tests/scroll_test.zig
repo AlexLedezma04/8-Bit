@@ -48,7 +48,7 @@ test "file scrollbar: shown for a long file, drag and click scroll" {
     var session: Session = undefined;
     try session.init();
     defer session.deinit();
-    const editor = &session.editor;
+    const editor = session.editor;
     try openBig(&session, 1000);
     const area = session.workbench.frame().editor;
 
@@ -104,7 +104,7 @@ test "horizontal scrollbar: shown for a long line, drag and Shift+wheel scroll, 
     var session: Session = undefined;
     try session.init();
     defer session.deinit();
-    const editor = &session.editor;
+    const editor = session.editor;
     const long: [400]u8 = @splat('w');
     try session.write("wide.txt", "short\n" ++ long ++ "\n");
     editor.open(session.path("wide.txt"));
@@ -123,4 +123,21 @@ test "horizontal scrollbar: shown for a long line, drag and Shift+wheel scroll, 
 
     _ = session.press("alt+z");
     try testing.expect(bottomThumb(&session, area) == null);
+}
+
+test "the view stays where it was scrolled when the window gets focus; a reload shows the cursor" {
+    var session: Session = undefined;
+    try session.init();
+    defer session.deinit();
+    try openBig(&session, 500);
+    const editor = session.editor;
+    wheel(&session, 500, 300, -20);
+    try testing.expectEqual(@as(usize, 60), editor.view().top.line);
+    _ = session.send(.{ .focus = false });
+    try testing.expectEqual(@as(?app.editor.editor.Request, null), session.send(.{ .focus = true }));
+    try testing.expectEqual(@as(usize, 60), editor.view().top.line);
+
+    editor.file().disk_time = 1;
+    _ = session.send(.{ .focus = true });
+    try testing.expectEqual(@as(usize, 0), editor.view().top.line);
 }

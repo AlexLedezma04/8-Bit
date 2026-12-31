@@ -7,6 +7,7 @@ test {
     _ = @import("git_test.zig");
     _ = @import("look_test.zig");
     _ = @import("minimap_test.zig");
+    _ = @import("projects_test.zig");
     _ = @import("scroll_test.zig");
     _ = @import("search_test.zig");
     _ = @import("syntax_test.zig");

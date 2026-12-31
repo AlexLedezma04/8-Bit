@@ -95,7 +95,7 @@ pub const TerminalPanel = struct {
     /// Keys that keep their command while a terminal has focus.
     fn passes(command: Command) bool {
         return switch (command) {
-            .toggle_terminal, .new_terminal, .focus_sidebar, .show_files, .show_git, .next_pane, .prev_pane, .zoom_in, .zoom_out, .zoom_reset, .quit => true,
+            .toggle_terminal, .new_terminal, .focus_sidebar, .show_files, .show_git, .next_pane, .prev_pane, .next_project, .prev_project, .zoom_in, .zoom_out, .zoom_reset, .quit => true,
             else => false,
         };
     }
@@ -112,7 +112,7 @@ pub const TerminalPanel = struct {
                     .char('v') => return .{ .request = .paste },
                     else => {},
                 };
-                if (keymap.lookup(self.editor.bindings, press.key, mods)) |command| switch (command) {
+                if (keymap.lookup(self.editor.shared.bindings, press.key, mods)) |command| switch (command) {
                     .next_tab, .prev_tab => {
                         self.editor.terminals.cycle(if (command == .next_tab) 1 else -1);
                         return .yes;

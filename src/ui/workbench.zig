@@ -1,9 +1,9 @@
-//! The whole window: places the panels, draws them, and routes input. A key
-//! goes to the open menu or prompt, else to the focused panel, else to the
-//! key bindings. A click gives its panel focus. Each dock has a tab bar of
-//! its panels, and its edge can be dragged. Prompts that commands ask for
-//! are opened here. While no file is open the editor area shows what to do
-//! next, and the recent folders while no folder is open either.
+//! The window of one project: places the panels, draws them, and routes
+//! input. A key goes to the open menu or prompt, else to the focused panel,
+//! else to the key bindings. A click gives its panel focus. Each dock has a
+//! tab bar of its panels, and its edge can be dragged. Prompts that commands
+//! ask for are opened here. While no file is open the editor area shows what
+//! to do next, and the recent folders while no folder is open either.
 const std = @import("std");
 const editor_zig = @import("../editor/editor.zig");
 const Editor = editor_zig.Editor;
@@ -43,7 +43,7 @@ const wheel_rows = 3;
 pub const Workbench = struct {
     editor: *Editor,
     theme: theme_zig.Theme = undefined,
-    /// The `config_version` of the editor that `theme` was loaded for.
+    /// The `Shared.version` that `theme` was loaded for.
     theme_version: ?u32 = null,
     prompt: Prompt,
     menu: Menu = .{},
@@ -54,10 +54,8 @@ pub const Workbench = struct {
     terminal: TerminalPanel,
     /// The find prompt asks what to replace; Enter then asks for the replacement.
     replacing: bool = false,
-    /// Window size in pixels, and pixels per unit of mouse position.
-    width: f32 = 800,
-    height: f32 = 600,
-    density: f32 = 1,
+    /// Where it is in the window, in pixels.
+    area: Rect = .{},
     /// A dock edge being dragged.
     dragging: ?Frame.Edge = null,
     /// The area that got the last mouse down; it gets the moves and the up.
@@ -91,14 +89,13 @@ pub const Workbench = struct {
     }
 
     fn metrics(self: *const Workbench) Metrics {
-        return .init(self.editor.zoom);
+        return .init(self.editor.shared.zoom);
     }
 
     pub fn frame(self: *const Workbench) Frame {
         const editor = self.editor;
         return .init(
-            self.width,
-            self.height,
+            self.area,
             self.metrics(),
             if (editor.sidebar.shown) editor.sidebar.size else null,
             if (editor.bottom.shown) editor.bottom.size else null,
@@ -150,11 +147,11 @@ pub const Workbench = struct {
         return if (area == .sidebar) rect.splitTop(self.metrics().bar())[1] else rect;
     }
 
-    fn look(self: *Workbench) Look {
-        if (self.theme_version != self.editor.config_version) {
+    pub fn look(self: *Workbench) Look {
+        if (self.theme_version != self.editor.shared.version) {
             const editor = self.editor;
-            self.theme = theme_zig.load(editor.loader, editor.config_arena.allocator(), editor.settings.theme, editor);
-            self.theme_version = editor.config_version;
+            self.theme = theme_zig.load(editor.shared.loader, editor.shared.arena.allocator(), editor.shared.settings.theme, editor);
+            self.theme_version = editor.shared.version;
         }
         return .{ .theme = &self.theme, .metrics = self.metrics(), .mouse = self.mouse };
     }
@@ -163,7 +160,7 @@ pub const Workbench = struct {
         const style = self.look();
         const theme = style.theme;
         const target = self.frame();
-        canvas.fillRect(.{ .w = self.width, .h = self.height }, theme.background);
+        canvas.fillRect(self.area, theme.background);
         for (std.enums.values(Area)) |area| {
             const rect = rectOf(target, area) orelse continue;
             const focused = self.editor.focus == area;
@@ -183,11 +180,7 @@ pub const Workbench = struct {
         var notes: [3]prompt_zig.Note = undefined;
         self.prompt.draw(canvas, style, target.editor, self.promptNotes(&buffer, &notes, theme));
         status_bar.draw(canvas, style, self.editor.status(), target.status);
-        self.menu.draw(canvas, style, self.window());
-    }
-
-    fn window(self: *const Workbench) Rect {
-        return .{ .w = self.width, .h = self.height };
+        self.menu.draw(canvas, style, self.area);
     }
 
     /// Every input event goes here while the menu is open.
@@ -197,8 +190,8 @@ pub const Workbench = struct {
                 self.swallow_text = true;
                 return self.fulfil(self.menu.key(press));
             },
-            .mouse_down => |mouse| return self.fulfil(self.menu.click(self.metrics(), self.window(), mouse.x, mouse.y)),
-            .mouse_move => |mouse| self.menu.mouseMove(self.metrics(), self.window(), mouse.x, mouse.y),
+            .mouse_down => |mouse| return self.fulfil(self.menu.click(self.metrics(), self.area, mouse.x, mouse.y)),
+            .mouse_move => |mouse| self.menu.mouseMove(self.metrics(), self.area, mouse.x, mouse.y),
             .mouse_up => self.captured = null,
             else => {},
         }
@@ -213,23 +206,9 @@ pub const Workbench = struct {
         return .yes;
     }
 
-    /// The event with the mouse in drawing pixels.
-    fn inPixels(self: *const Workbench, ev: Event) Event {
-        var scaled = ev;
-        switch (scaled) {
-            inline .mouse_down, .mouse_move, .wheel => |*mouse| {
-                mouse.x *= self.density;
-                mouse.y *= self.density;
-            },
-            else => {},
-        }
-        return scaled;
-    }
-
     /// `used` is false when nothing on screen can have changed.
-    pub fn handle(self: *Workbench, input: Event) Handled {
+    pub fn handle(self: *Workbench, ev: Event) Handled {
         const editor = self.editor;
-        const ev = self.inPixels(input);
         if (ev == .mouse_move) self.mouse = .{ ev.mouse_move.x, ev.mouse_move.y };
         if (self.menu.isOpen()) switch (ev) {
             .key, .text, .mouse_down, .mouse_move, .mouse_up, .wheel => return self.toMenu(ev),
@@ -281,7 +260,7 @@ pub const Workbench = struct {
 
     fn onKey(self: *Workbench, press: event.KeyPress) Handled {
         const editor = self.editor;
-        const command = keymap.lookup(editor.bindings, press.key, press.mods);
+        const command = keymap.lookup(editor.shared.bindings, press.key, press.mods);
         if (self.prompt.kind) |kind| {
             if (command) |found| if (kind.finds()) {
                 if (worksInFind(found)) {
@@ -293,7 +272,7 @@ pub const Workbench = struct {
                 .enter, .escape, .up, .down => true,
                 else => false,
             };
-            switch (self.prompt.key(press, editor.bindings)) {
+            switch (self.prompt.key(press, editor.shared.bindings)) {
                 .editing => self.promptChanged(),
                 .cancel => self.endFind(),
                 .submit => |text| return self.submitted(kind, text, press.mods.shift),
@@ -338,7 +317,7 @@ pub const Workbench = struct {
             .language => .{ "Language:", "" },
             .new_file, .new_folder, .rename, .branch => unreachable,
         };
-        const choices = if (kind == .language) editor.language_names else &.{};
+        const choices = if (kind == .language) editor.shared.language_names else &.{};
         self.prompt.open(if (self.replacing) .find else kind, label, initial, choices) catch {};
     }
 
@@ -458,6 +437,16 @@ pub const Workbench = struct {
     fn toPanel(self: *Workbench, area: Area, ev: Event) Handled {
         const content = self.contentOf(self.frame(), area) orelse return .no;
         return self.fulfil(self.panelOf(area).handle(ev, self.metrics(), content));
+    }
+
+    /// Another workbench takes its place on screen: a drag, a menu or a
+    /// prompt ends here, and the keys and the mouse go on there as they are.
+    pub fn handOver(self: *Workbench, to: *Workbench) void {
+        self.menu.close();
+        self.closePrompt();
+        _ = self.handle(.mouse_up);
+        to.mouse = self.mouse;
+        to.swallow_text = self.swallow_text;
     }
 
     /// The answer to an `ask` request.

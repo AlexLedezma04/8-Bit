@@ -31,7 +31,7 @@ test "Ctrl+` starts a shell in the folder; keys and text go to it" {
     var session: Session = undefined;
     try session.init();
     defer session.deinit();
-    const editor = &session.editor;
+    const editor = session.editor;
     // Made after the file tree was read, so only the shell shows it.
     try session.write("only-here.txt", "");
 
@@ -100,7 +100,7 @@ test "drag selects and Ctrl+Shift+C copies; Ctrl+Shift+V pastes; the wheel scrol
     try testing.expectEqualStrings("8bit-ok", copied.copy);
 
     try testing.expectEqual(Request.paste, session.press("ctrl+shift+v").?);
-    session.workbench.paste(comptime echo("was", "pasted") ++ "\n");
+    session.projects.paste(comptime echo("was", "pasted") ++ "\n");
     try session.waitForTerminal("was-pasted");
 
     run(&session, if (windows) "for /L %i in (1,1,60) do @echo L%i." else "seq -f L%g. 1 60");
@@ -119,7 +119,7 @@ test "a shell that exits says so, Enter closes it, Ctrl+` starts a new one" {
     var session: Session = undefined;
     try session.init();
     defer session.deinit();
-    const editor = &session.editor;
+    const editor = session.editor;
     _ = session.press("ctrl+`");
     run(&session, "exit");
     try session.waitForTerminal("[Process ended. Enter closes it.]");
@@ -249,7 +249,7 @@ test "the terminal button in the status bar and Alt+T show and hide the terminal
     var session: Session = undefined;
     try session.init();
     defer session.deinit();
-    const editor = &session.editor;
+    const editor = session.editor;
     editor.open(session.path("b.txt"));
     session.draw();
     // An icon, not a word; its frame is drawn in the status bar text color.
@@ -285,14 +285,14 @@ test "a repository made or deleted in the terminal shows up once its output rest
     var session: Session = undefined;
     try session.init();
     defer session.deinit();
-    const editor = &session.editor;
+    const editor = session.editor;
 
     _ = session.press("ctrl+`");
     run(&session, "rm -rf .git && touch made.txt && " ++ comptime echo("gone", "now"));
     try session.waitForTerminal("gone-now");
     // Not yet: the output must rest first.
     try testing.expect(editor.git.ready());
-    editor.now_ms += 1000;
+    editor.shared.now_ms += 1000;
     _ = session.waitForGit();
     try testing.expect(!editor.git.ready());
     try testing.expect(session.last("Git") == null);
@@ -300,7 +300,7 @@ test "a repository made or deleted in the terminal shows up once its output rest
 
     run(&session, "git init -q -b main && " ++ comptime echo("back", "again"));
     try session.waitForTerminal("back-again");
-    editor.now_ms += 1000;
+    editor.shared.now_ms += 1000;
     _ = session.waitForGit();
     try testing.expect(editor.git.ready());
     try testing.expect(session.last("Git") != null);
@@ -390,4 +390,37 @@ test "wide characters take two cells and copy without the gap; combining marks t
     const row = textAt(&session, "W日本e|end");
     session.drag(row.x + 10 * 8 + 1, row.y + 8, row.x + 6, row.y + 8);
     try testing.expectEqualStrings("W日本e|end", session.press("ctrl+shift+c").?.copy);
+}
+
+test "a program that never stops printing is slowed down, and its terminal still closes" {
+    if (windows) return error.SkipZigTest;
+    var session: Session = undefined;
+    try session.init();
+    defer session.deinit();
+    _ = session.press("ctrl+`");
+    run(&session, "yes");
+    // Nothing takes the output, as when the window is busy.
+    const shown = session.editor.terminals.current().?;
+    const max = app.editor.terminals.Terminal.max_unread;
+    const clock: std.Io.Clock = .awake;
+    const deadline = clock.now(testing.io).addDuration(.fromMilliseconds(10_000));
+    while (shown.unread.load(.monotonic) <= max) {
+        if (clock.now(testing.io).nanoseconds > deadline.nanoseconds) return error.Timeout;
+        std.Thread.yield() catch {};
+    }
+    try testing.io.sleep(.fromMilliseconds(100), .awake);
+    try testing.expect(shown.unread.load(.monotonic) < max + (2 << 20));
+    session.editor.closeTerminal(0);
+    try testing.expectEqual(@as(usize, 0), session.editor.terminals.list.items.len);
+}
+
+test "output that was taken no longer counts" {
+    var session: Session = undefined;
+    try session.init();
+    defer session.deinit();
+    _ = session.press("ctrl+`");
+    run(&session, if (windows) "for /L %i in (1,1,300) do @echo L%i." else "seq -f L%g. 1 300");
+    try session.waitForTerminal("L300.");
+    while (session.projects.receive()) |_| {}
+    try testing.expect(session.editor.terminals.current().?.unread.load(.monotonic) < 4096);
 }

@@ -12,11 +12,10 @@ const panes = @import("panes.zig");
 const Tab = panes.Tab;
 const Node = panes.Node;
 const fs = @import("../platform/fs.zig");
-const config = @import("config.zig");
-const keymap = @import("keymap.zig");
+const shared_zig = @import("shared.zig");
+const Shared = shared_zig.Shared;
+const plain_text = shared_zig.plain_text;
 const Find = @import("find.zig").Find;
-const grammar_zig = @import("../syntax/grammar.zig");
-const Rules = grammar_zig.Rules;
 const language = @import("../syntax/language.zig");
 const comment = @import("../core/comment.zig");
 const git_zig = @import("git.zig");
@@ -54,13 +53,14 @@ pub const PromptKind = enum {
     }
 };
 
-/// The language of a file without a grammar.
-const plain_text = "Plain Text";
-
 /// `yes` is the first button of a question, `no` the second.
 pub const Answer = enum { yes, no, cancel };
 
+/// Why every file with unsaved changes is asked about.
+pub const Leave = enum { quit, close_folder };
+
 pub const Request = union(enum) {
+    /// Quit, once every project was asked about its unsaved files.
     quit,
     /// Put this text on the clipboard. Valid until the next command.
     copy: [:0]const u8,
@@ -72,6 +72,15 @@ pub const Request = union(enum) {
     ask: struct { question: Question, name: []const u8 },
     /// Open the prompt. The workbench does this itself.
     prompt: PromptKind,
+    /// About the open projects. `ui/projects.zig` does this itself.
+    project: union(enum) {
+        /// Open this folder, or show the project that has it.
+        open: []const u8,
+        /// Show the next project, or the previous one.
+        step: isize,
+        /// Every file of this one was asked about, so it can go.
+        left: Leave,
+    },
 };
 
 /// Result of background work, sent to the main loop through a mailbox.
@@ -84,9 +93,24 @@ pub const Posted = union(enum) {
     dialog_failed,
     git: *git_zig.Job,
     terminal: terminals_zig.Output,
+
+    /// Frees a result that nobody uses.
+    pub fn deinit(self: Posted, allocator: std.mem.Allocator) void {
+        switch (self) {
+            .picked => |picked| allocator.free(picked.path),
+            .terminal => |output| if (output.bytes) |bytes| allocator.free(bytes),
+            // `Git.deinit` frees it.
+            .git, .cancelled, .dialog_failed => {},
+        }
+    }
 };
 
-pub const Mailbox = @import("../platform/mailbox.zig").Mailbox(Posted);
+const mailbox_zig = @import("../platform/mailbox.zig");
+pub const Mailbox = mailbox_zig.Mailbox(Posted);
+
+/// What a native dialog gave back, and the project that asked for it.
+pub const DialogResult = struct { project: u32, posted: Posted };
+pub const Dialogs = mailbox_zig.Mailbox(DialogResult);
 
 /// What the status bar shows.
 pub const Status = struct {
@@ -97,15 +121,6 @@ pub const Status = struct {
     language: []const u8,
     /// The terminal panel is shown.
     terminal: bool,
-};
-
-/// What the app remembers between runs, in `state.zon`.
-pub const State = struct {
-    /// Empty when no folder was open.
-    folder: []const u8,
-    /// Newest first.
-    recent: []const []const u8,
-    side_panel: SidePanel,
 };
 
 /// The parts of the window that can have focus.
@@ -127,6 +142,7 @@ pub fn cycled(index: usize, step: isize, count: usize) usize {
 }
 
 pub const Editor = struct {
+    shared: *Shared,
     allocator: std.mem.Allocator,
     io: std.Io,
     files: std.ArrayList(*File) = .empty,
@@ -144,26 +160,6 @@ pub const Editor = struct {
     disk_version: u32 = 0,
     /// When terminal output has rested long enough to look at the disk.
     disk_check_ms: ?u64 = null,
-    /// Screen pixels per font pixel.
-    zoom: u8 = 1,
-    default_zoom: u8 = 1,
-    /// The zoom that matches the screen, used when the setting is 0.
-    screen_zoom: u8 = 1,
-    loader: config.Loader,
-    settings: config.Settings = undefined,
-    bindings: []const keymap.Binding = &keymap.default,
-    /// Every grammar, built-in and the user's.
-    languages: []const Rules = &.{},
-    /// "Plain Text" and the name of each grammar, for picking one.
-    language_names: []const []const u8 = &.{},
-    /// Holds the settings and bindings until the next `reloadConfig`.
-    config_arena: std.heap.ArenaAllocator,
-    /// Goes up on every `reloadConfig`, so the UI knows to load the theme again.
-    config_version: u32 = 0,
-    /// Folders opened before, newest first; the open one is the first.
-    recent: std.ArrayList([]u8) = .empty,
-    /// Current time. The main loop sets it before it passes on input.
-    now_ms: u64 = 0,
     /// What went wrong last, cut to `max_message` bytes, and when the
     /// status bar stops showing it.
     message: [max_message]u8 = undefined,
@@ -175,46 +171,40 @@ pub const Editor = struct {
     find: Find,
     git: Git,
     terminals: Terminals,
-    /// The environment the shells of terminals get.
-    environ: ?*const std.process.Environ.Map = null,
     /// Where background work posts results. Needed for git and terminals.
     mailbox: ?*Mailbox = null,
     /// The id the next file gets.
     next_id: u32 = 1,
 
-    pub const min_zoom = 1;
-    pub const max_zoom = 4;
     const max_message = 160;
     const message_ms = 10_000;
-    const max_recent = 10;
     /// A command in a terminal may have changed files or made a repository.
     const disk_rest_ms = 500;
 
     const Pending = union(enum) {
-        /// Quitting or closing the folder; the files before `from` are done.
+        /// Asking about unsaved files; the ones before `from` are done.
         leave: struct { from: usize, then: Leave },
         /// Closing the active tab.
         close,
         reload: *File,
     };
 
-    /// One pane with an empty file and the built-in settings. Set
-    /// `loader.dir` and call `reloadConfig` to use the user's files.
-    pub fn init(allocator: std.mem.Allocator, io: std.Io) !Editor {
+    /// One pane with an empty file.
+    pub fn init(shared: *Shared) !Editor {
+        const allocator = shared.allocator;
+        const io = shared.io;
         const root = try Node.create(allocator);
         var editor: Editor = .{
+            .shared = shared,
             .allocator = allocator,
             .io = io,
             .root = root,
             .pane = root,
-            .loader = .{ .io = io, .gpa = allocator },
-            .config_arena = .init(allocator),
             .find = .{ .allocator = allocator },
             .git = .{ .allocator = allocator, .io = io },
             .terminals = .{ .allocator = allocator },
         };
         errdefer editor.deinit();
-        editor.reloadConfig();
         try editor.addPlaceholder();
         return editor;
     }
@@ -223,24 +213,15 @@ pub const Editor = struct {
         self.git.deinit();
         self.terminals.deinit();
         // Results that came too late.
-        if (self.mailbox) |mailbox| while (mailbox.take()) |posted| self.drop(posted);
+        if (self.mailbox) |mailbox| while (mailbox.take()) |posted| posted.deinit(self.allocator);
         self.find.deinit();
-        self.destroyPanes();
-        self.files.deinit(self.allocator);
-        if (self.folder) |folder| self.allocator.free(folder);
-        for (self.recent.items) |path| self.allocator.free(path);
-        self.recent.deinit(self.allocator);
-        self.clipboard.deinit(self.allocator);
-        self.config_arena.deinit();
-    }
-
-    /// Destroys the pane tree, its tabs and every open file.
-    fn destroyPanes(self: *Editor) void {
         var leaves = self.root.leaves();
         while (leaves.next()) |node| for (node.pane().tabs.items) |item| item.destroy(self.allocator);
         self.root.destroy(self.allocator);
         for (self.files.items) |item| item.destroy();
-        self.files.clearRetainingCapacity();
+        self.files.deinit(self.allocator);
+        if (self.folder) |folder| self.allocator.free(folder);
+        self.clipboard.deinit(self.allocator);
     }
 
     // The active tab
@@ -291,7 +272,7 @@ pub const Editor = struct {
     pub fn notify(self: *Editor, comptime format: []const u8, args: anytype) void {
         const text = std.fmt.bufPrint(&self.message, format, args) catch self.message[0..];
         self.message_len = text.len;
-        self.message_end_ms = self.now_ms + message_ms;
+        self.message_end_ms = self.shared.now_ms + message_ms;
     }
 
     /// A save or a git command worked: an earlier failure no longer matters.
@@ -480,7 +461,7 @@ pub const Editor = struct {
     fn addTab(self: *Editor, target: *File) !void {
         const created = try Tab.create(self.allocator, target);
         errdefer created.destroy(self.allocator);
-        created.view.setWrap(self.settings.wrap);
+        created.view.setWrap(self.shared.settings.wrap);
         const pane = self.pane.pane();
         const index = if (pane.tabs.items.len == 0) 0 else pane.active + 1;
         try pane.tabs.insert(self.allocator, index, created);
@@ -554,7 +535,7 @@ pub const Editor = struct {
         created.set(.title, title_) catch {};
         created.doc.load(text) catch {};
         created.doc.read_only = true;
-        if (like) |path| if (language.detect(self.languages, path, "")) |rules| {
+        if (like) |path| if (language.detect(self.shared.languages, path, "")) |rules| {
             created.set(.language, rules.grammar.name) catch {};
         };
         self.applyLanguage(created);
@@ -685,27 +666,22 @@ pub const Editor = struct {
         self.focus = .editor;
     }
 
-    pub fn quit(self: *Editor) ?Request {
+    /// Asks about every file with unsaved changes, one after the other. The
+    /// last answer gives the `left` request, or this does if there is none.
+    pub fn askUnsaved(self: *Editor, then: Leave) Request {
         self.pending = null;
-        return self.leaveFrom(0, .quit);
+        return self.leaveFrom(0, then);
     }
 
-    /// What happens once every file with unsaved changes was asked about.
-    const Leave = enum { quit, close_folder };
-
     /// Asks about the next file with unsaved changes, or goes on.
-    fn leaveFrom(self: *Editor, from: usize, then: Leave) ?Request {
+    fn leaveFrom(self: *Editor, from: usize, then: Leave) Request {
         for (self.files.items[from..], from..) |item, index| {
             if (!item.isModified()) continue;
             _ = self.show(item);
             self.pending = .{ .leave = .{ .from = index, .then = then } };
             return .{ .ask = .{ .question = .save, .name = item.name() } };
         }
-        switch (then) {
-            .quit => return .quit,
-            .close_folder => self.closeAll(),
-        }
-        return null;
+        return .{ .project = .{ .left = then } };
     }
 
     /// Saves the active file, or asks for a name if it has none.
@@ -721,7 +697,9 @@ pub const Editor = struct {
         active.preview = false;
         active.tracking.forgetBlame(self.allocator);
         self.git.refresh();
-        if (self.loader.dir) |dir| if (fs.within(path, dir)) self.reloadConfig();
+        if (self.shared.loader.dir) |dir| if (fs.within(path, dir)) {
+            self.shared.config_changed = true;
+        };
         return self.goOn(.yes);
     }
 
@@ -748,6 +726,7 @@ pub const Editor = struct {
             .reload => |target| {
                 if (choice == .yes) {
                     target.reload(self.io) catch |err| self.notify("Could not reload {s}: {t}", .{ target.name(), err });
+                    self.afterEdit();
                 } else {
                     target.disk_time = fs.modTime(self.io, target.path.?);
                 }
@@ -762,7 +741,7 @@ pub const Editor = struct {
         switch (posted) {
             .terminal => |output| {
                 self.terminals.receive(output);
-                self.disk_check_ms = self.now_ms + disk_rest_ms;
+                self.disk_check_ms = self.shared.now_ms + disk_rest_ms;
             },
             .git => |job| {
                 defer self.refreshVisible();
@@ -785,21 +764,11 @@ pub const Editor = struct {
                         self.applyLanguage(self.file());
                         return self.save();
                     },
-                    .open_folder => self.openFolder(picked.path),
+                    .open_folder => unreachable, // opened by `Projects`
                 }
             },
         }
         return null;
-    }
-
-    /// Frees a result without using it.
-    fn drop(self: *Editor, posted: Posted) void {
-        switch (posted) {
-            .picked => |picked| self.allocator.free(picked.path),
-            .terminal => |output| if (output.bytes) |bytes| self.allocator.free(bytes),
-            // `Git.deinit` already freed it.
-            .git, .cancelled, .dialog_failed => {},
-        }
     }
 
     /// Files may have changed outside: the file tree reads the folder again
@@ -810,9 +779,11 @@ pub const Editor = struct {
     }
 
     /// Reloads files that changed on disk. A file with unsaved changes is
-    /// shown and the user is asked first.
+    /// shown and the user is asked first. When nothing changed, the view
+    /// stays where it was scrolled.
     pub fn checkDisk(self: *Editor) ?Request {
-        defer self.afterEdit();
+        var reloaded = false;
+        defer if (reloaded) self.afterEdit();
         for (self.files.items) |item| {
             if (!item.changedOnDisk(self.io)) continue;
             if (item.isModified()) {
@@ -821,6 +792,7 @@ pub const Editor = struct {
                 return .{ .ask = .{ .question = .reload, .name = item.name() } };
             }
             item.reload(self.io) catch |err| self.notify("Could not reload {s}: {t}", .{ item.name(), err });
+            reloaded = true;
         }
         return null;
     }
@@ -849,82 +821,19 @@ pub const Editor = struct {
         self.afterEdit();
     }
 
+    /// The sidebar is shown whenever a folder is open.
     pub fn openFolder(self: *Editor, path: []const u8) void {
         const copy_ = self.allocator.dupe(u8, path) catch return;
-        self.setFolder(copy_);
-        self.git.open(copy_);
-        const real = std.Io.Dir.cwd().realPathFileAlloc(self.io, path, self.allocator) catch return;
-        defer self.allocator.free(real);
-        self.addRecent(real) catch {};
-        self.remember();
-    }
-
-    /// Closes every file, asking about unsaved changes first, then the
-    /// folder: the welcome screen shows, now and on the next start.
-    pub fn closeFolder(self: *Editor) ?Request {
-        if (self.folder == null) return null;
-        self.pending = null;
-        return self.leaveFrom(0, .close_folder);
-    }
-
-    fn closeAll(self: *Editor) void {
-        const root = Node.create(self.allocator) catch return self.notify("Could not close the folder", .{});
-        self.destroyPanes();
-        self.root = root;
-        self.pane = root;
-        self.addPlaceholder() catch {};
-        self.setFolder(null);
-        self.git.close();
-        self.focus = .editor;
-        self.remember();
-    }
-
-    /// The sidebar is shown whenever a folder is open.
-    fn setFolder(self: *Editor, folder: ?[]u8) void {
         if (self.folder) |old| self.allocator.free(old);
-        self.folder = folder;
+        self.folder = copy_;
         self.folder_version +%= 1;
-        self.sidebar.shown = folder != null;
+        self.sidebar.shown = true;
+        self.git.open(copy_);
     }
 
-    fn addRecent(self: *Editor, path: []const u8) !void {
-        for (self.recent.items, 0..) |old, i| if (std.mem.eql(u8, old, path)) {
-            self.allocator.free(self.recent.orderedRemove(i));
-            break;
-        };
-        if (self.recent.items.len == max_recent) self.allocator.free(self.recent.pop().?);
-        const copy_ = try self.allocator.dupe(u8, path);
-        self.recent.insert(self.allocator, 0, copy_) catch |err| {
-            self.allocator.free(copy_);
-            return err;
-        };
-    }
-
-    pub fn forgetRecent(self: *Editor, index: usize) void {
-        self.allocator.free(self.recent.orderedRemove(index));
-        self.remember();
-    }
-
-    /// Loads what the last run remembered. Opens its folder when `reopen`.
-    pub fn restore(self: *Editor, reopen: bool) void {
-        var arena: std.heap.ArenaAllocator = .init(self.allocator);
-        defer arena.deinit();
-        const base = config.builtin(State, self.allocator, arena.allocator(), "state");
-        const state = self.loader.load(State, arena.allocator(), "state", base, self);
-        self.side_panel = state.side_panel;
-        var i = state.recent.len;
-        while (i > 0) : (i -= 1) self.addRecent(state.recent[i - 1]) catch {};
-        if (reopen and state.folder.len > 0 and fs.isDir(self.io, state.folder)) self.openFolder(state.folder);
-    }
-
-    /// Writes `state.zon`. Without a config folder nothing is kept.
-    fn remember(self: *Editor) void {
-        const state: State = .{
-            .folder = if (self.folder != null and self.recent.items.len > 0) self.recent.items[0] else "",
-            .recent = self.recent.items,
-            .side_panel = self.side_panel,
-        };
-        self.loader.save("state", state) catch |err| self.notify("Could not save state.zon: {t}", .{err});
+    /// Asks about unsaved files, then closes the project.
+    pub fn closeFolder(self: *Editor) ?Request {
+        return if (self.folder == null) null else self.askUnsaved(.close_folder);
     }
 
     // Focus and docks
@@ -946,7 +855,7 @@ pub const Editor = struct {
         if (panel == .git and !self.git.ready()) return self.notify("No git repository", .{});
         if (self.side_panel != panel) {
             self.side_panel = panel;
-            self.remember();
+            self.shared.state_changed = true;
         }
         self.focusArea(.sidebar);
         if (panel == .git) self.git.refresh();
@@ -977,10 +886,10 @@ pub const Editor = struct {
     pub fn openTerminal(self: *Editor) void {
         const mailbox = self.mailbox orelse return;
         self.terminals.open(mailbox, .{
-            .shell = self.settings.shell,
+            .shell = self.shared.settings.shell,
             .cwd = self.folder,
-            .env = self.environ,
-            .scrollback = self.settings.terminal_scrollback,
+            .env = self.shared.environ,
+            .scrollback = self.shared.settings.terminal_scrollback,
         }) catch |err| return self.notify("Could not start a terminal: {t}", .{err});
         self.showTerminal();
     }
@@ -1002,64 +911,35 @@ pub const Editor = struct {
 
     // Config
 
-    /// Loads the settings and key bindings again and applies them.
-    pub fn reloadConfig(self: *Editor) void {
-        _ = self.config_arena.reset(.retain_capacity);
-        const arena = self.config_arena.allocator();
-        const base = config.builtin(config.Settings, self.allocator, arena, "settings");
-        self.settings = self.loader.load(config.Settings, arena, "settings", base, self);
-        self.loadLanguages(arena);
+    /// Open files follow the settings after `Shared.reload`.
+    pub fn applyConfig(self: *Editor) void {
         for (self.files.items) |item| self.applySettings(item);
         var leaves = self.root.leaves();
-        while (leaves.next()) |node| for (node.pane().tabs.items) |item| item.view.setWrap(self.settings.wrap);
-        self.setZoom(if (self.settings.zoom == 0) self.screen_zoom else self.settings.zoom);
-        self.default_zoom = self.zoom;
-        const entries = self.loader.load([]const keymap.Entry, arena, "keymap", &.{}, self);
-        self.bindings = keymap.withUser(arena, entries, self) catch &keymap.default;
+        while (leaves.next()) |node| for (node.pane().tabs.items) |item| item.view.setWrap(self.shared.settings.wrap);
         // The git setting may name a program that is there now.
         self.git.available = true;
-        self.config_version +%= 1;
+        self.refreshVisible();
     }
 
     fn applySettings(self: *const Editor, target: *File) void {
-        target.doc.tab_width = std.math.clamp(self.settings.tab_width, 1, Document.max_tab_width);
-        target.doc.soft_tabs = self.settings.use_spaces;
-        target.doc.history.max_size = @as(usize, self.settings.undo_limit_mb) << 20;
+        target.doc.tab_width = std.math.clamp(self.shared.settings.tab_width, 1, Document.max_tab_width);
+        target.doc.soft_tabs = self.shared.settings.use_spaces;
+        target.doc.history.max_size = @as(usize, self.shared.settings.undo_limit_mb) << 20;
         self.applyLanguage(target);
-    }
-
-    fn loadLanguages(self: *Editor, arena: std.mem.Allocator) void {
-        var rules: std.ArrayList(Rules) = .empty;
-        var names: std.ArrayList([]const u8) = .empty;
-        names.append(arena, plain_text) catch {};
-        const files_ = self.loader.names(arena, config.grammar_folder) catch &.{};
-        for (files_) |file_| {
-            const path = std.fmt.allocPrint(arena, config.grammar_folder ++ "/{s}", .{file_}) catch continue;
-            const grammar = self.loader.load(grammar_zig.Grammar, arena, path, .{ .name = "" }, self);
-            if (grammar.name.len == 0) {
-                self.notify("{s}.zon: no .name", .{path});
-                continue;
-            }
-            rules.append(arena, Rules.init(arena, grammar) catch continue) catch continue;
-            names.append(arena, grammar.name) catch {};
-        }
-        language.link(arena, rules.items) catch {};
-        self.languages = rules.items;
-        self.language_names = names.items;
     }
 
     /// Picks the grammar of a file: the one chosen by hand, else by its
     /// name or first line.
     fn applyLanguage(self: *const Editor, target: *File) void {
-        if (target.language) |chosen| return target.highlighter.setRules(language.byName(self.languages, chosen));
+        if (target.language) |chosen| return target.highlighter.setRules(language.byName(self.shared.languages, chosen));
         const path = target.path orelse return target.highlighter.setRules(null);
         var head: [language.head_size]u8 = undefined;
-        target.highlighter.setRules(language.detect(self.languages, path, target.doc.buffer.copy(0, &head)));
+        target.highlighter.setRules(language.detect(self.shared.languages, path, target.doc.buffer.copy(0, &head)));
     }
 
     /// The language of the active file, chosen by hand.
     pub fn setLanguage(self: *Editor, chosen: []const u8) void {
-        const found = language.byName(self.languages, chosen);
+        const found = language.byName(self.shared.languages, chosen);
         if (found == null and !std.ascii.eqlIgnoreCase(chosen, plain_text)) return self.notify("No language named {s}", .{chosen});
         const target = self.file();
         target.set(.language, if (found) |rules| rules.grammar.name else plain_text) catch return;
@@ -1086,11 +966,11 @@ pub const Editor = struct {
     /// True when something on screen changed.
     pub fn tick(self: *Editor) bool {
         var changed = false;
-        if (self.message_end_ms) |at| if (self.now_ms >= at) {
+        if (self.message_end_ms) |at| if (self.shared.now_ms >= at) {
             self.clearMessage();
             changed = true;
         };
-        if (self.disk_check_ms) |at| if (self.now_ms >= at) {
+        if (self.disk_check_ms) |at| if (self.shared.now_ms >= at) {
             self.disk_check_ms = null;
             self.diskChanged();
             changed = true;
@@ -1102,7 +982,7 @@ pub const Editor = struct {
                 if (tracking.head == .unknown) self.git.fetchHead(item);
                 if (self.git.blame and tracking.blame == .unknown) self.git.fetchBlame(item);
             }
-            if (tracking.tick(self.allocator, &item.doc, self.now_ms)) changed = true;
+            if (tracking.tick(self.allocator, &item.doc, self.shared.now_ms)) changed = true;
         }
         if (changed) self.refreshVisible();
         return changed;
@@ -1110,9 +990,9 @@ pub const Editor = struct {
 
     /// Milliseconds until the screen must change by itself, if ever.
     pub fn timeLeft(self: *const Editor) ?u64 {
-        var left: ?u64 = if (self.disk_check_ms) |at| at -| self.now_ms else null;
-        if (self.message_end_ms) |at| left = @min(at -| self.now_ms, left orelse message_ms);
-        for (self.files.items) |item| if (item.tracking.timeLeft(self.now_ms)) |ms| {
+        var left: ?u64 = if (self.disk_check_ms) |at| at -| self.shared.now_ms else null;
+        if (self.message_end_ms) |at| left = @min(at -| self.shared.now_ms, left orelse message_ms);
+        for (self.files.items) |item| if (item.tracking.timeLeft(self.shared.now_ms)) |ms| {
             left = @min(ms, left orelse ms);
         };
         return left;
@@ -1191,34 +1071,14 @@ pub const Editor = struct {
     /// Opens the user's settings file, made from the built-in one if missing.
     pub fn openSettings(self: *Editor) !void {
         var buffer: [std.fs.max_path_bytes]u8 = undefined;
-        const path = self.loader.path(&buffer, "settings") orelse {
+        const path = self.shared.loader.path(&buffer, "settings") orelse {
             self.notify("No config folder", .{});
             return;
         };
         if (fs.modTime(self.io, path) == null) {
-            try fs.write(self.io, path, &.{self.loader.source(self.allocator, "settings", self).?});
+            try fs.write(self.io, path, &.{self.shared.loader.source(self.allocator, "settings", self).?});
         }
         self.open(path);
-    }
-
-    /// Switches to the next theme and remembers it in the settings file.
-    pub fn nextTheme(self: *Editor) !void {
-        const arena = self.config_arena.allocator();
-        const names = try self.loader.names(arena, config.theme_folder);
-        var next: usize = 0;
-        for (names, 1..) |theme, after| {
-            if (std.mem.eql(u8, theme, self.settings.theme)) next = after % names.len;
-        }
-        var buffer: [std.fs.max_path_bytes]u8 = undefined;
-        const path = self.loader.path(&buffer, "settings") orelse {
-            self.settings.theme = names[next];
-            self.config_version +%= 1;
-            return;
-        };
-        const value = try std.fmt.allocPrint(arena, "\"{s}\"", .{names[next]});
-        const text = try config.setField(arena, self.loader.source(arena, "settings", self).?, "theme", value);
-        try fs.write(self.io, path, &.{text});
-        self.reloadConfig();
     }
 
     // Display
@@ -1238,33 +1098,31 @@ pub const Editor = struct {
         const dot = if (self.isModified()) "\u{25CF} " else "";
         return std.fmt.bufPrint(buffer, "{s}{s} - 8-Bit", .{ dot, self.name() }) catch "8-Bit";
     }
-
-    pub fn setZoom(self: *Editor, zoom: i32) void {
-        self.zoom = @intCast(std.math.clamp(zoom, min_zoom, max_zoom));
-    }
 };
 
 const testing = std.testing;
 const expectText = @import("../core/buffer.zig").expectText;
 
-fn testEditor(text: []const u8) !Editor {
-    var editor = try Editor.init(testing.allocator, testing.io);
+fn testEditor(shared: *Shared, text: []const u8) !Editor {
+    var editor = try Editor.init(shared);
     errdefer editor.deinit();
     try editor.doc().load(text);
     return editor;
 }
 
 test "notify keeps a message for a while; one that is too long is cut" {
-    var editor = try testEditor("");
+    var shared: Shared = .init(testing.allocator, testing.io);
+    defer shared.deinit();
+    var editor = try testEditor(&shared, "");
     defer editor.deinit();
     try testing.expectEqual(@as(?[]const u8, null), editor.lastMessage());
     editor.notify("Not found: {s}", .{"a.txt"});
     try testing.expectEqualStrings("Not found: a.txt", editor.lastMessage().?);
     try testing.expectEqual(@as(?u64, Editor.message_ms), editor.timeLeft());
-    editor.now_ms += Editor.message_ms - 1;
+    shared.now_ms += Editor.message_ms - 1;
     try testing.expect(!editor.tick());
     try testing.expect(editor.lastMessage() != null);
-    editor.now_ms += 1;
+    shared.now_ms += 1;
     try testing.expect(editor.tick());
     try testing.expectEqual(@as(?[]const u8, null), editor.lastMessage());
     const long: [300]u8 = @splat('x');
@@ -1273,7 +1131,9 @@ test "notify keeps a message for a while; one that is too long is cut" {
 }
 
 test "copy and cut use the selection, or the whole line without one" {
-    var editor = try testEditor("one\ntwo\nthree");
+    var shared: Shared = .init(testing.allocator, testing.io);
+    defer shared.deinit();
+    var editor = try testEditor(&shared, "one\ntwo\nthree");
     defer editor.deinit();
     const doc = editor.doc();
     doc.cursor.pos = 5;
@@ -1291,7 +1151,9 @@ test "copy and cut use the selection, or the whole line without one" {
 }
 
 test "mouse: click, shift+click, double and triple click, drag" {
-    var editor = try testEditor("one two\nthree four\nfive");
+    var shared: Shared = .init(testing.allocator, testing.io);
+    defer shared.deinit();
+    var editor = try testEditor(&shared, "one two\nthree four\nfive");
     defer editor.deinit();
     const doc = editor.doc();
     const decorations = &editor.tab().decorations;
@@ -1319,7 +1181,9 @@ test "mouse: click, shift+click, double and triple click, drag" {
 }
 
 test "status and title" {
-    var editor = try testEditor("");
+    var shared: Shared = .init(testing.allocator, testing.io);
+    defer shared.deinit();
+    var editor = try testEditor(&shared, "");
     defer editor.deinit();
     try testing.expectEqualStrings("", editor.status().language);
     try testing.expectEqualStrings("", editor.status().branch);
@@ -1331,17 +1195,10 @@ test "status and title" {
     try testing.expectEqualStrings("\u{25CF} untitled - 8-Bit", editor.title(&buffer));
 }
 
-test "zoom stays between 1x and 4x" {
-    var editor = try testEditor("");
-    defer editor.deinit();
-    editor.setZoom(0);
-    try testing.expectEqual(@as(u8, 1), editor.zoom);
-    editor.setZoom(99);
-    try testing.expectEqual(@as(u8, 4), editor.zoom);
-}
-
 test "two panes of one file: each has its own cursor and both follow edits" {
-    var editor = try testEditor("one\ntwo");
+    var shared: Shared = .init(testing.allocator, testing.io);
+    defer shared.deinit();
+    var editor = try testEditor(&shared, "one\ntwo");
     defer editor.deinit();
     editor.doc().cursor.pos = 5;
     try editor.split(.right);
@@ -1362,7 +1219,9 @@ test "two panes of one file: each has its own cursor and both follow edits" {
 }
 
 test "focus and docks" {
-    var editor = try testEditor("");
+    var shared: Shared = .init(testing.allocator, testing.io);
+    defer shared.deinit();
+    var editor = try testEditor(&shared, "");
     defer editor.deinit();
     editor.focusArea(.bottom);
     try testing.expect(editor.bottom.shown);
@@ -1373,16 +1232,4 @@ test "focus and docks" {
     editor.focusArea(.sidebar);
     try testing.expectEqual(Area.editor, editor.focus);
     try testing.expect(!editor.sidebar.shown);
-}
-
-test "recent folders: newest first, no repeats, at most ten" {
-    var editor = try testEditor("");
-    defer editor.deinit();
-    var name: [8]u8 = undefined;
-    for (0..25) |i| try editor.addRecent(try std.fmt.bufPrint(&name, "/f{d}", .{i}));
-    try editor.addRecent("/f20");
-    try testing.expectEqual(@as(usize, Editor.max_recent), editor.recent.items.len);
-    try testing.expectEqualStrings("/f20", editor.recent.items[0]);
-    try testing.expectEqualStrings("/f24", editor.recent.items[1]);
-    try testing.expectEqualStrings("/f15", editor.recent.items[9]);
 }

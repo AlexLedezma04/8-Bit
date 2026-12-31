@@ -10,11 +10,12 @@ src/
   git/            VCS integration via the git CLI
   terminal/       VT parser + screen grid; pty comes from platform/
   editor/         app state: files, panes and tabs, commands, keymap, view,
-                  decoration, config
+                  decoration, config, what is shared by every editor
   ui/
     canvas.zig    what the UI draws on; the renderer implements it
     panel.zig     the interface every panel follows
-    workbench.zig the whole window: places panels, routes input, focus
+    projects.zig  the open projects: tabs, switching, quitting, state.zon
+    workbench.zig one project's window: places panels, routes input, focus
     theme.zig     the color struct; theme files live in assets/themes
     layout.zig    where the parts of the window are; all sizes come from the cell
     widgets/      reusable controls (list, tabs, prompt, menu, scrollbar, minimap)
@@ -102,8 +103,9 @@ third_party/      vendored C dependencies (SDL3, stb_truetype)
 ## The editor (`editor/`, `ui/`, `main.zig`)
 
 - **Input.** `platform/input.zig` turns SDL events into the plain events of
-  `platform/event.zig`, and `main.zig` hands them to `ui/workbench.zig`. A
-  key goes to the open menu or prompt, else to the focused panel, else it
+  `platform/event.zig`, and `main.zig` hands them to `ui/projects.zig`,
+  which hands them to the `ui/workbench.zig` of the project on screen. A key
+  goes to the open menu or prompt, else to the focused panel, else it
   is looked up in the `editor/keymap.zig` table and becomes a `Command`.
   Typed text goes to the focused panel too. A key with no name of its own
   (ñ, é) comes as `Key.other`, so its text is never taken for the last key's.
@@ -115,8 +117,7 @@ third_party/      vendored C dependencies (SDL3, stb_truetype)
   nothing open it holds a hidden blank `placeholder` file, which the next
   file opened replaces. While only that is open (`Editor.empty`) the editor
   area shows what to do next, and the recent folders when no folder is
-  open either. Closing the folder closes every file,
-  asking about unsaved ones like quitting does.
+  open either.
 - **Scrolling.** The workbench turns wheel steps into whole rows, adding up
   the parts of a step that smooth wheels and touchpads send. On X11, SDL
   reads those from XInput 2.1 scroll valuators (`..._SUPPORTS_SCROLLINFO` in
@@ -135,10 +136,24 @@ third_party/      vendored C dependencies (SDL3, stb_truetype)
 - **Menus.** A panel opens the one `ui/widgets/menu.zig` on a right click with
   its items and itself as the target; the workbench gives the menu every
   input event while it is open and the target gets the chosen index.
-- **Folders.** `Editor.openFolder` keeps the folder at the top of `recent`
-  and writes `state.zon` (`Loader.save`) with the folder, the recent list and
-  the sidebar view, whenever one changes. `main.zig` calls `Editor.restore`,
-  which reopens the folder when no path is given.
+- **Projects.** `ui/projects.zig` keeps a list of projects: a folder with an
+  `Editor`, a `Workbench` and a mailbox of its own, so nothing of one can
+  reach another. One is on screen; the terminals of the others go on, and
+  each project gets its turn when background results are taken. Two or more
+  show a row of tabs, and the workbench gets the rest of the window as its
+  `area`. A folder is opened by its real path and only once. Every project
+  has a folder, unless it is the only one: then it is the welcome screen.
+  What an editor cannot do alone it returns as `Request.project`: open a
+  folder, show the next project, or go, once its files were asked about.
+- **Quitting and closing.** `Editor.askUnsaved` asks about each file with
+  unsaved changes, then gives back that the project can go. Quitting does
+  this for one project after the other and keeps no list of its own, so a
+  Cancel leaves nothing behind. Showing another project while a Save As
+  dialog is open drops the quit. A dialog's result has the id of the project
+  that asked, which may be hidden or closed by then.
+- **Between runs.** `state.zon` has the open folders, the one on screen, the
+  recent folders and the sidebar view. It is written when `state_changed` is
+  set, and `Projects.start` opens the folders again when no path is given.
 - **Files, panes and tabs.** `Editor.files` holds the open files
   (`editor/file.zig`: document, path, time on disk). The editor area is a
   tree of splits (`editor/panes.zig`) whose leaves are panes of tabs. A tab
@@ -271,6 +286,8 @@ third_party/      vendored C dependencies (SDL3, stb_truetype)
   so its tests use a fake one.
 - `editor/terminals.zig` owns the terminals. The pty thread posts output
   through the mailbox with the terminal's id; output of a closed one is dropped.
+  The main loop takes output for 10 ms at most before it draws and reads keys
+  again, and a program with too much of it waiting is slowed down.
   A new terminal is named with the smallest number no open one has; the +
   after the terminal tabs opens one.
 - `ui/panels/terminal.zig` draws each run of one color with `drawText`. The
@@ -289,14 +306,20 @@ third_party/      vendored C dependencies (SDL3, stb_truetype)
   must set every field. Feature modules get parsed values, never files.
 - A type with `fromZon` is written as that function's argument, so a theme
   color is a hex number.
-- **Settings.** `Editor.reloadConfig` loads `settings.zon` and `keymap.zon`
-  into one arena and applies them. It runs at start and whenever a file in
-  the config folder is saved. `open_settings` opens the user's file, made
-  from the built-in one the first time.
+- **Shared.** `editor/shared.zig` has what is not about one folder: the
+  settings, key bindings, grammars, zoom, recent folders, the clock and the
+  environment. An editor points to it and keeps no copy. An editor that
+  changes something of it sets `config_changed` or `state_changed`, and
+  `Projects.settle` does the rest after each event, once for all projects.
+- **Settings.** `Shared.reload` loads `settings.zon`, `keymap.zon` and the
+  grammars into one arena; `Editor.applyConfig` applies them to the open
+  files of every project, which point into it. It runs at start and whenever
+  a file in the config folder is saved. `open_settings` opens the user's
+  file, made from the built-in one the first time.
 - **Themes.** `ui/theme.zig` `load` fills the chosen theme over the built-in
   dark theme. `next_theme` cycles built-in and user themes and writes the
   name into `settings.zon` with `setField`, which keeps the rest of the file.
-  The UI loads the theme again when `Editor.config_version` changes.
+  The UI loads the theme again when `Shared.version` changes.
 - **Keys.** `keymap.zon` is a list of `.{ .key = "ctrl+shift+k", .command = "..." }`.
   `keymap.withUser` puts these before the defaults, so they win.
 

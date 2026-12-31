@@ -9,10 +9,12 @@ const syntax = app.syntax.syntax;
 const language = app.syntax.language;
 
 test "every grammar loads and highlights its sample" {
-    var editor = try app.editor.editor.Editor.init(testing.allocator, testing.io);
+    var shared: app.editor.shared.Shared = .init(testing.allocator, testing.io);
+    defer shared.deinit();
+    var editor = try app.editor.editor.Editor.init(&shared);
     defer editor.deinit();
     try testing.expectEqual(@as(?[]const u8, null), editor.lastMessage());
-    const languages = editor.languages;
+    const languages = shared.languages;
     try testing.expectEqual(@as(usize, 97), languages.len);
 
     const covered = try testing.allocator.alloc(bool, languages.len);
@@ -57,9 +59,11 @@ test "every grammar loads and highlights its sample" {
 }
 
 test "no file name is claimed twice; a shared extension has one grammar without hints" {
-    var editor = try app.editor.editor.Editor.init(testing.allocator, testing.io);
+    var shared: app.editor.shared.Shared = .init(testing.allocator, testing.io);
+    defer shared.deinit();
+    var editor = try app.editor.editor.Editor.init(&shared);
     defer editor.deinit();
-    const languages = editor.languages;
+    const languages = shared.languages;
     for (languages, 0..) |a, i| for (languages[i + 1 ..]) |b| {
         for (a.grammar.file_names) |name| for (b.grammar.file_names) |other| {
             if (std.ascii.eqlIgnoreCase(name, other)) std.debug.print("{s} and {s} both claim {s}\n", .{ a.grammar.name, b.grammar.name, name });
@@ -90,7 +94,7 @@ test "the window draws colors, the language, brackets; comments and languages by
     var session: Session = undefined;
     try session.init();
     defer session.deinit();
-    const editor = &session.editor;
+    const editor = session.editor;
     try session.write("main.zig", "const x = \"hi\"; // note\nfn f(a: u8) void {}\n");
     editor.open(session.path("main.zig"));
     session.draw();
@@ -136,7 +140,7 @@ test "the window colors SQL inside strings over lines, and code inside Svelte" {
     var session: Session = undefined;
     try session.init();
     defer session.deinit();
-    const editor = &session.editor;
+    const editor = session.editor;
     const colors = session.workbench.theme.syntax;
 
     try session.write("Users.php",

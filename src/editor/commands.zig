@@ -94,6 +94,8 @@ pub const Command = enum {
     file_history,
     toggle_terminal,
     new_terminal,
+    next_project,
+    prev_project,
 
     pub fn fromName(name: []const u8) ?Command {
         return std.meta.stringToEnum(Command, name);
@@ -107,7 +109,8 @@ pub fn run(editor: *Editor, command: Command) ?Request {
         editor.notify("{t} failed: {t}", .{ command, err });
         break :blk null;
     };
-    editor.afterEdit();
+    // Showing another project leaves this one as it is scrolled.
+    if (request == null or request.? != .project) editor.afterEdit();
     return request;
 }
 
@@ -186,7 +189,7 @@ fn execute(editor: *Editor, command: Command) !?Request {
         .close_folder => return editor.closeFolder(),
         .save => return editor.save(),
         .save_as => return .{ .pick = .save_file },
-        .quit => return editor.quit(),
+        .quit => return .quit,
         .goto_line => return .{ .prompt = .goto_line },
         .find => return .{ .prompt = .find },
         .replace => return .{ .prompt = .replace },
@@ -202,11 +205,11 @@ fn execute(editor: *Editor, command: Command) !?Request {
         .toggle_match_case => editor.find.toggle(.match_case),
         .toggle_whole_word => editor.find.toggle(.whole_word),
         .toggle_wrap => view.setWrap(!view.wrap),
-        .zoom_in => editor.setZoom(@as(i32, editor.zoom) + 1),
-        .zoom_out => editor.setZoom(@as(i32, editor.zoom) - 1),
-        .zoom_reset => editor.setZoom(editor.default_zoom),
+        .zoom_in => editor.shared.setZoom(@as(i32, editor.shared.zoom) + 1),
+        .zoom_out => editor.shared.setZoom(@as(i32, editor.shared.zoom) - 1),
+        .zoom_reset => editor.shared.setZoom(editor.shared.default_zoom),
         .open_settings => try editor.openSettings(),
-        .next_theme => try editor.nextTheme(),
+        .next_theme => try editor.shared.nextTheme(editor),
         .new_file => try editor.newTab(),
         .close_tab => return editor.closeTab(editor.pane.pane().active),
         .next_tab => editor.cycleTab(1),
@@ -230,11 +233,14 @@ fn execute(editor: *Editor, command: Command) !?Request {
         .file_history => editor.fileHistory(),
         .toggle_terminal => editor.toggleTerminal(),
         .new_terminal => editor.openTerminal(),
+        .next_project => return .{ .project = .{ .step = 1 } },
+        .prev_project => return .{ .project = .{ .step = -1 } },
     }
     return null;
 }
 
 const testing = std.testing;
+const Shared = @import("shared.zig").Shared;
 const expectText = @import("../core/buffer.zig").expectText;
 
 test "every command has a text name" {
@@ -245,7 +251,9 @@ test "every command has a text name" {
 }
 
 test "run moves, selects and edits" {
-    var editor = try Editor.init(testing.allocator, testing.io);
+    var shared: Shared = .init(testing.allocator, testing.io);
+    defer shared.deinit();
+    var editor = try Editor.init(&shared);
     defer editor.deinit();
     try editor.doc().load("one two\nthree");
 
@@ -264,7 +272,9 @@ test "run moves, selects and edits" {
 }
 
 test "page moves use the height of the view" {
-    var editor = try Editor.init(testing.allocator, testing.io);
+    var shared: Shared = .init(testing.allocator, testing.io);
+    defer shared.deinit();
+    var editor = try Editor.init(&shared);
     defer editor.deinit();
     try editor.doc().load("0\n1\n2\n3\n4\n5\n6\n7\n8\n9");
     editor.view().* = .{ .cols = 10, .rows = 4 };
@@ -279,7 +289,9 @@ test "page moves use the height of the view" {
 }
 
 test "commands that need the platform return a request" {
-    var editor = try Editor.init(testing.allocator, testing.io);
+    var shared: Shared = .init(testing.allocator, testing.io);
+    defer shared.deinit();
+    var editor = try Editor.init(&shared);
     defer editor.deinit();
     try editor.doc().load("text");
 
@@ -294,22 +306,26 @@ test "commands that need the platform return a request" {
 }
 
 test "zoom and wrap commands" {
-    var editor = try Editor.init(testing.allocator, testing.io);
+    var shared: Shared = .init(testing.allocator, testing.io);
+    defer shared.deinit();
+    var editor = try Editor.init(&shared);
     defer editor.deinit();
     _ = run(&editor, .zoom_in);
     _ = run(&editor, .zoom_in);
-    try testing.expectEqual(@as(u8, 3), editor.zoom);
+    try testing.expectEqual(@as(u8, 3), shared.zoom);
     _ = run(&editor, .zoom_out);
-    try testing.expectEqual(@as(u8, 2), editor.zoom);
+    try testing.expectEqual(@as(u8, 2), shared.zoom);
     _ = run(&editor, .zoom_reset);
-    try testing.expectEqual(@as(u8, 1), editor.zoom);
+    try testing.expectEqual(@as(u8, 1), shared.zoom);
 
     _ = run(&editor, .toggle_wrap);
     try testing.expect(editor.view().wrap);
 }
 
 test "tab and pane commands" {
-    var editor = try Editor.init(testing.allocator, testing.io);
+    var shared: Shared = .init(testing.allocator, testing.io);
+    defer shared.deinit();
+    var editor = try Editor.init(&shared);
     defer editor.deinit();
     // The first new file takes the place of the placeholder.
     _ = run(&editor, .new_file);

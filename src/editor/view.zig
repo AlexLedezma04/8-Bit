@@ -41,6 +41,7 @@ pub const View = struct {
     }
 
     pub fn setWrap(self: *View, wrap: bool) void {
+        if (wrap == self.wrap) return;
         self.wrap = wrap;
         self.top.wrap = 0;
         self.left = 0;

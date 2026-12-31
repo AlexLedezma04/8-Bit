@@ -100,15 +100,17 @@ pub const Loader = struct {
     }
 };
 
+/// For loading only built-in files: those have no errors.
+pub const builtin_notifier: struct {
+    pub fn notify(_: @This(), comptime format: []const u8, args: anytype) void {
+        std.debug.panic("built-in " ++ format, args);
+    }
+} = .{};
+
 /// The built-in `name.zon`, which sets every field of `T`.
 pub fn builtin(comptime T: type, gpa: std.mem.Allocator, arena: std.mem.Allocator, name: []const u8) T {
-    const Panic = struct {
-        pub fn notify(_: @This(), comptime format: []const u8, args: anytype) void {
-            std.debug.panic("built-in " ++ format, args);
-        }
-    };
     var result: T = undefined;
-    fill(T, &result, parse(Zon(T, false), gpa, arena, assets.get(name).?, name, Panic{}).?);
+    fill(T, &result, parse(Zon(T, false), gpa, arena, assets.get(name).?, name, builtin_notifier).?);
     return result;
 }
 

@@ -1,5 +1,6 @@
 .{
     .folder = "",
+    .folders = .{},
     .recent = .{},
     .side_panel = .files,
 }
